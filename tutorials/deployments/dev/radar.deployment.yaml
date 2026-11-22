@@ -44,6 +44,8 @@ bindings:
     to: compound.cleaner.trash_disposal
   app.cleaner.radar.perception:
     to: compound.cleaner.object_detection
+  app.cleaner.radar.localization:
+    to: compound.cleaner.localization
   compound.cleaner.localization:
     to: component.localizer.localizer
   compound.cleaner.mobility:

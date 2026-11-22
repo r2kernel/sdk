@@ -54,6 +54,7 @@ from runtime import (  # noqa: E402
 )
 from servo_simulator import (  # noqa: E402
     actuator_state_from_simulator,
+    base_travel_detail,
     servo_control_response,
     servo_target_to_simulator_command,
 )
@@ -319,7 +320,7 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
             state = actuator_state_from_simulator(simulator_command, result, servo_on=not emergency)
             if not state["link_alive"]:
                 return servo_control_response(cycle, "device_error", state=state, detail="simulator rejected the servo command")
-            return servo_control_response(cycle, "applied", state=state)
+            return servo_control_response(cycle, "applied", state=state, detail=base_travel_detail(simulator_command, result))
 
     def _control_validity_s(self, context: Any) -> float:
         """Hold a servo command for its remaining Control validity, else one period."""

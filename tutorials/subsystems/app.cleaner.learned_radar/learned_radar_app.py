@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import argparse
 import hashlib
 import math
@@ -41,7 +42,7 @@ for _path in (_SUPPORT_PY, _LIB):
         sys.path.insert(0, str(_path))
 
 from common import parse_bool_text  # noqa: E402
-from learned_radar_policy import RadarPolicyModel, feature_vector, select_radar_observation  # noqa: E402
+from learned_radar_policy import RadarPolicyModel, feature_vector  # noqa: E402
 from navigation_math import radar_detection_in_body  # noqa: E402
 from runtime import (  # noqa: E402
     default_manifest_path,
@@ -115,6 +116,13 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         self._model_path = model_candidate.resolve()
         self._model = RadarPolicyModel.load(self._model_path)
         self._model_sha256 = hashlib.sha256(self._model_path.read_bytes()).hexdigest()[:12]
+        self._pose_history = deque(maxlen=160)
+        self._target_point = None
+        self._target_seen_ns = 0
+        self._radar_session_id: str | None = None
+        self._survey_until_ns = 0
+        self._ignore_before_ns = 0
+        self._target_number = 0
         self._pose_lock = threading.RLock()
         self._pose: tuple[float, float, float] | None = None
         self._pose_timestamp_ns = 0
@@ -166,6 +174,7 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         with self._pose_lock:
             self._pose = (float(position.get("x") or 0.0), float(position.get("y") or 0.0), _yaw_from_pose(value))
             self._pose_timestamp_ns = int(timestamp)
+            self._pose_history.append((int(timestamp), self._pose))
 
     def _fresh_pose(self) -> tuple[float, float, float]:
         with self._pose_lock:
@@ -186,6 +195,8 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 self._stop_loop = stop_event
                 self._search_started = time.monotonic()
                 self._active_target_id = None
+                self._target_point = None
+                self._ignore_before_ns = self.now_ns()
                 self._progress_tick = 0
                 worker = threading.Thread(
                     target=self._loop,
@@ -298,17 +309,70 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 if self._worker is current:
                     self._worker = None
 
-    def _select_detection(self, detections: list[dict[str, Any]]) -> dict[str, Any] | None:
-        target, self._active_target_id = select_radar_observation(detections, active_target_id=self._active_target_id)
-        return target
+    def _status_payload_locked(self, *, reason):
+        payload = super()._status_payload_locked(reason=reason)
+        point = self._target_point
+        payload["target_lock"] = ({"number": self._target_number, "x": point[0], "y": point[1]}
+                                  if point and self._active else None)
+        return payload
 
-    def _wait_for_target_sample(self, generation: int, stop_event: threading.Event) -> None:
+    def _adopt_radar_session(self, session_id: str | None) -> bool:
+        if session_id is None or session_id == self._radar_session_id:
+            return False
+        self._radar_session_id = session_id
+        self._target_point = self._active_target_id = None
+        self._target_seen_ns = 0
+        return True
+
+    def _tracked_observation(self, scan, pose):
+        now = self.now_ns()
+        fresh = [d for d in scan["detections"] if d.get("fresh") and d.get("observed_at_sync_ns", 0) > self._ignore_before_ns]
+        frame = scan["source_frame_id"]
+        mount = self.lookup_frame_transform(BODY_FRAME_ID, RADAR_FRAME_ID) if fresh and frame == RADAR_FRAME_ID else None
+        with self._pose_lock:
+            history = list(self._pose_history)
+        candidates = []
+        for item in fresh:
+            if not history:
+                break
+            observed = item["observed_at_sync_ns"]
+            stamp, (x, y, yaw) = min(history, key=lambda sample: abs(sample[0] - observed))
+            if abs(stamp - observed) > 350_000_000:
+                continue
+            body = radar_detection_in_body(item, source_frame_id=frame, body_radar_transform=mount)
+            bx, by = body["relative_x"], body["relative_y"]
+            point = (x + math.cos(yaw)*bx - math.sin(yaw)*by, y + math.sin(yaw)*bx + math.cos(yaw)*by)
+            candidates.append((point, body))
+        if self._target_point is None and candidates:
+            self._target_point, first = min(candidates, key=lambda pair: pair[1]["distance"])
+            self._active_target_id = first["id"]
+            self._target_number += 1
+        if self._target_point is None:
+            return None
+        matched = min(candidates, key=lambda pair: math.dist(pair[0], self._target_point), default=None)
+        confirmed = matched is not None and math.dist(matched[0], self._target_point) <= 0.025
+        if confirmed:
+            self._target_seen_ns = max(self._target_seen_ns, matched[1]["observed_at_sync_ns"])
+        if now - self._target_seen_ns > 4_200_000_000:
+            # More than a full revolution without confirmation. Reacquire with a fresh scan.
+            self._target_point = self._active_target_id = None
+            return None
+        x, y, yaw = pose
+        dx, dy = self._target_point[0] - x, self._target_point[1] - y
+        bearing = math.atan2(dy, dx) - yaw
+        return {**(matched[1] if confirmed else {}), "id": self._active_target_id, "distance": math.hypot(dx, dy),
+                "bearing_deg": math.degrees(math.atan2(math.sin(bearing), math.cos(bearing))),
+                "frame_id": BODY_FRAME_ID, "confirmed": confirmed}
+
+    def _wait_for_target_sample(self, generation: int, stop_event: threading.Event, *, survey: bool = False) -> None:
+        action = "learned_radar.survey" if survey else "learned_radar.waiting_sample"
+
         def stop_and_report() -> None:
             applied = self._stop_drive()
             if not isinstance(applied, dict) or applied.get("accepted") is not True:
                 raise RuntimeError(f"waiting_sample stop failed: {applied!r}")
             self._set_status(
-                action="learned_radar.waiting_sample",
+                action=action,
                 result={
                     "policy": "behavior_cloning_mlp",
                     "model_sha256": self._model_sha256,
@@ -321,7 +385,7 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
             )
             self._progress_tick += 1
             if self._progress_tick % 4 == 0:
-                self._publish_status(reason="learned_radar.waiting_sample")
+                self._publish_status(reason=action)
 
         self._run_guarded(generation, stop_event, stop_and_report)
 
@@ -333,26 +397,28 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         if generation is None or stop_event is None:
             generation, stop_event = self._run_context()
         self._require_current_run(generation, stop_event)
-        x, y, heading = self._fresh_pose()
-        self._require_current_run(generation, stop_event)
         scan = self._scan(max_range=self._scan_range)
         self._require_current_run(generation, stop_event)
-        target = self._select_detection(scan.get("detections") or [])
-        if target is None and self._active_target_id is not None:
-            self._wait_for_target_sample(generation, stop_event)
+        if self._adopt_radar_session(scan.get("session_id")):
+            # A stationary request refreshes Mobile's encoder epoch before we
+            # trust pose history again. Give close targets one full 3 s sweep
+            # before the model is allowed to drive away from them.
+            self._ignore_before_ns = self.now_ns()
+            self._survey_until_ns = self._ignore_before_ns + 3_200_000_000
+            self._wait_for_target_sample(generation, stop_event, survey=True)
             return
-        body_radar_transform = None
-        source_frame_id = scan.get("source_frame_id")
-        if target is not None and source_frame_id == RADAR_FRAME_ID:
-            body_radar_transform = self.lookup_frame_transform(BODY_FRAME_ID, RADAR_FRAME_ID)
-        # Training's expert maps body bearing directly to body angular velocity;
-        # the same body geometry determines the gripper's collection reach.
+        x, y, heading = self._fresh_pose()
+        self._require_current_run(generation, stop_event)
+        target = self._tracked_observation(scan, (x, y, heading))
+        if target is None and self.now_ns() < self._survey_until_ns:
+            self._wait_for_target_sample(generation, stop_event, survey=True)
+            return
         if target is not None:
-            target = radar_detection_in_body(target, source_frame_id=source_frame_id,
-                                             body_radar_transform=body_radar_transform)
-            distance = float(target.get("distance") or self._scan_range)
-            bearing = float(target.get("bearing_deg") or 0.0)
-            if distance <= self._collect_distance and abs(bearing) <= self._collect_bearing_deg:
+            distance, bearing = target["distance"], target["bearing_deg"]
+            if 0.065 <= distance <= self._collect_distance and abs(bearing) <= self._collect_bearing_deg:
+                if not target["confirmed"]:
+                    self._wait_for_target_sample(generation, stop_event)
+                    return
                 self._run_guarded(generation, stop_event, self._stop_drive)
                 self._collect_target(target, generation, stop_event)
                 return
@@ -381,6 +447,7 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 "observation": {
                     "frame_id": BODY_FRAME_ID,
                     "detected": target is not None,
+                    "source": ("radar" if target["confirmed"] else "tracked_pose") if target else None,
                     "target_id": None if target is None else target.get("id"),
                     "distance": None if target is None else target.get("distance"),
                     "bearing_deg": None if target is None else target.get("bearing_deg"),
@@ -449,6 +516,8 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
             return
 
         def report_complete() -> None:
+            self._target_point = None
+            self._ignore_before_ns = self.now_ns()
             self._active_target_id = None
             self._set_status(
                 action="learned_radar.collect_done",

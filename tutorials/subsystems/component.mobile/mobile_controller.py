@@ -46,6 +46,7 @@ from runtime import (  # noqa: E402
     run_subsystem,
     wait_for_control_ready,
 )
+from servo_simulator import BASE_VELOCITY_JOINTS, parse_base_travel_epoch  # noqa: E402
 from standard_types import (  # noqa: E402
     CLEAR_FAULT_REQUEST,
     COMMAND_ACK,
@@ -97,6 +98,7 @@ class MobileControllerSubsystem(ComponentSubsystem):
         self._last_world: Any = {}
         self._last_servo_tick_ns: int | None = None
         self._servo_cycles = ControlCycleIssuer(lambda: self.now_ns())
+        self._last_base_travel: tuple[str, list[float]] | None = None
         self._spatial_x = 0.0
         self._spatial_y = 0.0
         self._spatial_heading = 0.0
@@ -355,6 +357,7 @@ class MobileControllerSubsystem(ComponentSubsystem):
         accepted = self._control_accepted(response, cycle)
         if accepted:
             self._last_command = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "dt": 0.02}
+            self._integrate_body_transform(self._last_command)
         self._publish_state(reason="stop")
         reason = "stopped" if accepted else self._servo_failure_reason(response, "servo stop command failed")
         applied_command = self._last_command
@@ -493,6 +496,28 @@ class MobileControllerSubsystem(ComponentSubsystem):
         self.publish_event(topic="fault_state", value=payload, timestamp=self.now_ns())
 
     def _integrate_body_transform(self, command: dict[str, float]) -> None:
+        feedback = self._last_world.get("state", {}).get("state", {})
+        travel = feedback.get("position")
+        epoch = parse_base_travel_epoch(self._last_world.get("detail"))
+        if (epoch is not None and feedback.get("names") == list(BASE_VELOCITY_JOINTS)
+                and isinstance(travel, list) and len(travel) == len(BASE_VELOCITY_JOINTS)
+                and all(isinstance(value, (float, int)) and math.isfinite(value) for value in travel)):
+            previous = self._last_base_travel
+            self._last_base_travel = (epoch, travel)
+            # The simulator resets its body to the arena's zero-yaw axis. Seed
+            # heading from that epoch's angular travel and never difference
+            # across epochs. GNSS realigns map position, not heading.
+            if previous is None or previous[0] != epoch:
+                self._spatial_heading = travel[2]
+            else:
+                dx, dy, dyaw = (now - old for now, old in zip(travel, previous[1]))
+                heading = self._spatial_heading + 0.5 * dyaw
+                self._spatial_x += math.cos(heading) * dx - math.sin(heading) * dy
+                self._spatial_y += math.sin(heading) * dx + math.cos(heading) * dy
+                self._spatial_heading += dyaw
+            self._report_body_transform()
+            return
+        self._last_base_travel = None
         dt = max(0.0, float(command.get("dt", 0.0)))
         vx = float(command.get("vx", 0.0)) * 0.36 * 1.015
         vy = float(command.get("vy", 0.0)) * 0.36 * 1.015

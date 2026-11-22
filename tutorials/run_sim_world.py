@@ -46,11 +46,15 @@ def main() -> int:
     parser.add_argument("--frontend-port", type=int, default=8091, help="Local frontend HTTP port.")
     parser.add_argument("--simulator-port", type=int, default=8092, help="Provided simulator API port.")
     parser.add_argument(
+        "--control-port", type=int,
+        help="Loopback Control API port for the viewer (default: R2KERNEL_CONTROL_API_PORT or 8001).",
+    )
+    parser.add_argument(
         "--gnss-fixture",
         default=None,
         help="Path to the explicit GNSS geographic origin, clock, and uncertainty fixture.",
     )
-    parser.add_argument("--no-frontend", action="store_true", help="Do not start the static frontend server.")
+    parser.add_argument("--no-frontend", action="store_true", help="Do not start the viewer server.")
     args = parser.parse_args()
 
     env = os.environ.copy()
@@ -83,25 +87,20 @@ def main() -> int:
 
         if not args.no_frontend:
             frontend = ROOT / "frontend"
-            processes.append(
-                (
-                    "frontend",
-                    launch(
-                        "frontend",
-                        [
-                            args.python,
-                            "-m",
-                            "http.server",
-                            str(args.frontend_port),
-                            "--bind",
-                            args.host,
-                        ],
-                        {**env, "PYTHONUNBUFFERED": "1"},
-                        cwd=frontend,
-                    ),
-                )
-            )
-            display_host = "<runtime-host>" if args.host in {"0.0.0.0", "::"} else args.host
+            if args.host in {"localhost", "127.0.0.1"}:
+                control_port = args.control_port
+                if control_port is None:
+                    control_port = env.get("R2KERNEL_CONTROL_API_PORT") or "8001"
+                command = [
+                    args.python, str(frontend / "viewer_server.py"),
+                    "--port", str(args.frontend_port), "--control-port", str(control_port),
+                ]
+                display_host = "127.0.0.1"
+            else:
+                command = [args.python, "-m", "http.server", str(args.frontend_port), "--bind", args.host]
+                display_host = "<runtime-host>" if args.host in {"0.0.0.0", "::"} else args.host
+                print("[robot-cleaner] no Control relay on a non-default bind; use loopback and SSH forwarding", flush=True)
+            processes.append(("frontend", launch("frontend", command, env, cwd=frontend)))
             open_url = f"http://{display_host}:{args.frontend_port}/"
             print(f"[robot-cleaner] open {open_url}", flush=True)
             print("[robot-cleaner] start robot subsystem packages from another terminal", flush=True)

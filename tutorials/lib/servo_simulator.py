@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 BASE_VELOCITY_JOINTS = ("base_vx", "base_vy", "base_wz")
+_BASE_TRAVEL_DETAIL = re.compile(r"tutorial-base-travel-epoch:([0-9a-f]{32})")
 
 
 def servo_target_to_simulator_command(
@@ -65,15 +67,13 @@ def actuator_state_from_simulator(
     servo_on: bool,
 ) -> dict[str, Any]:
     """Build an ActuatorState from the simulator snapshot after one command."""
-    snapshot = simulator_result.get("state") if isinstance(simulator_result, dict) else None
-    if not isinstance(snapshot, dict):
-        snapshot = simulator_result if isinstance(simulator_result, dict) else {}
+    snapshot = _snapshot(simulator_result)
     robot = snapshot.get("robot") if isinstance(snapshot.get("robot"), dict) else {}
     axis = simulator_command.get("axis")
     if axis == "base":
         joint_state = {
             "names": list(BASE_VELOCITY_JOINTS),
-            "position": [],
+            "position": _finite_values(snapshot.get("base_axis_travel"), 3) or [],
             "velocity": [_number(robot.get(field)) for field in ("vx", "vy", "wz")],
         }
     elif axis == "arm":
@@ -82,6 +82,28 @@ def actuator_state_from_simulator(
         joint_state = {"names": ["gripper"], "position": [1.0 if robot.get("gripper_open") else 0.0]}
     link_alive = not (isinstance(simulator_result, dict) and simulator_result.get("ok") is False)
     return {"link_alive": link_alive, "servo_on": bool(servo_on), "state": joint_state}
+
+
+def base_travel_detail(command: dict[str, Any], result: Any) -> str | None:
+    """Tag successful tutorial base feedback without changing the servo wire schema."""
+    epoch = _snapshot(result).get("base_travel_epoch")
+    if command.get("axis") == "base" and isinstance(epoch, str):
+        detail = f"tutorial-base-travel-epoch:{epoch}"
+        if parse_base_travel_epoch(detail) is not None:
+            return detail
+    return None
+
+
+def parse_base_travel_epoch(detail: Any) -> str | None:
+    match = _BASE_TRAVEL_DETAIL.fullmatch(detail) if isinstance(detail, str) else None
+    return match.group(1) if match else None
+
+
+def _snapshot(result: Any) -> dict[str, Any]:
+    if not isinstance(result, dict):
+        return {}
+    snapshot = result.get("state")
+    return snapshot if isinstance(snapshot, dict) else result
 
 
 def servo_control_response(

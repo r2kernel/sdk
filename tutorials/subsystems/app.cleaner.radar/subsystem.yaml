@@ -11,6 +11,10 @@ application:
       - tutorial.robot_cleaner.cleaner_2d.v1
 
 requires:
+  localization:
+    contract: api.localization.v1
+    cardinality: one
+    required: true
   navigation:
     contract: api.navigation.v1
     cardinality: one

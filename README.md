@@ -1,6 +1,6 @@
 # R2Kernel SDK
 
-This repository contains public R2Kernel SDK source for release `v1.0.0`.
+This repository contains public R2Kernel SDK source for release `v1.0.1`.
 
 For bug reports, feature requests, and usage questions, use the shared R2Kernel
 issue tracker linked in [CONTRIBUTING.md](CONTRIBUTING.md).

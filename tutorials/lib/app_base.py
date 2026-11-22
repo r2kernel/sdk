@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from common import (
@@ -30,6 +31,74 @@ from standard_types import (
 
 API_RESULT = "msg.core.common.result.v1/Result"
 APP_STATUS_EVENT_MAX_BYTES = 896
+
+
+class RadarObserver:
+    """Publish immutable snapshots without blocking control or gripper operations."""
+
+    def __init__(self, query: Callable[[], dict[str, Any]], on_sample: Callable[[], None]) -> None:
+        self._query = query
+        self._on_sample = on_sample
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._sample = None
+        self._received = 0.0
+        self._error = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._poll, name="radar-observer", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join()
+            self._thread = None
+        with self._lock:
+            self._sample = self._error = None
+
+    def _poll(self) -> None:
+        while not self._stop.is_set():
+            try:
+                sample = self._query()
+            except Exception as exc:
+                with self._lock:
+                    self._error = str(exc)[:160]
+            else:
+                with self._lock:
+                    previous = self._sample or {}
+                    changed = (sample.get("session_id"), sample.get("sample_id")) != (
+                        previous.get("session_id"), previous.get("sample_id")
+                    )
+                    self._sample, self._received, self._error = sample, time.monotonic(), None
+                if changed and not self._stop.is_set():
+                    self._on_sample()
+            self._stop.wait(0.08)
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            sample = self._sample or {}
+            return {"sample_id": sample.get("sample_id"), "sampled_at_ns": sample.get("sampled_at_ns"),
+                    "error": self._error}
+
+    def latest(self, now_ns: int) -> dict[str, Any]:
+        with self._lock:
+            sample, received, error = self._sample, self._received, self._error
+        if error or not sample or time.monotonic() - received > 0.7:
+            raise RuntimeError(error or "waiting for radar snapshot")
+        stamp = sample.get("sampled_at_ns")
+        if not stamp or not 0 <= now_ns - stamp <= 900_000_000:
+            raise RuntimeError("waiting for a current radar sector")
+        detections = []
+        for item in sample["detections"]:
+            age_ms = (now_ns - item["observed_at_sync_ns"]) / 1e6
+            detections.append({**item, "observation_age_ms": age_ms,
+                               "fresh": 0 <= age_ms <= sample["freshness_ms"]})
+        return {**sample, "detections": detections}
 
 
 class _BoundApi:
@@ -73,6 +142,11 @@ class CleanerApplicationBase(AppSubsystem):
             user_data_path=user_data_path,
             manifest_path=manifest_path,
             deployment_manifest_path=deployment_manifest_path,
+        )
+        self._observer = (
+            RadarObserver(lambda: self._query_radar(max_range=self._scan_range), self._publish_radar_sample)
+            if mode in {"radar", "learned_radar"}
+            else None
         )
         self._mode = mode
         self._status_lock = threading.RLock()
@@ -124,15 +198,21 @@ class CleanerApplicationBase(AppSubsystem):
         self.start_event_transport()
         self.start_procedure_server()
         self._publish_status(reason="start")
+        if self._observer:
+            self._observer.start()
         return True
 
     def on_terminate(self) -> bool:
+        if self._observer:
+            self._observer.stop()
         self.stop_procedure_server()
         self.stop_event_transport()
         return True
 
     def on_reset(self) -> bool:
         self._safe_stop_drive()
+        if self._observer:
+            self._observer.stop()
         self.stop_procedure_server()
         self._set_status(action=f"{self._mode}.reset", active=False)
         self._publish_status(reason=f"{self._mode}.reset")
@@ -140,6 +220,8 @@ class CleanerApplicationBase(AppSubsystem):
 
     def on_pause(self) -> bool:
         self._safe_stop_drive()
+        if self._observer:
+            self._observer.stop()
         self.stop_procedure_server()
         self._set_status(action=f"{self._mode}.pause", active=False)
         self._publish_status(reason=f"{self._mode}.pause")
@@ -150,10 +232,14 @@ class CleanerApplicationBase(AppSubsystem):
         self.start_procedure_server()
         self._set_status(action=f"{self._mode}.resume", active=False)
         self._publish_status(reason=f"{self._mode}.resume")
+        if self._observer:
+            self._observer.start()
         return True
 
     def on_stop(self) -> bool:
         self._safe_stop_drive()
+        if self._observer:
+            self._observer.stop()
         self.stop_procedure_server()
         self._set_status(action=f"{self._mode}.stop", active=False)
         self._publish_status(reason=f"{self._mode}.stop")
@@ -183,10 +269,21 @@ class CleanerApplicationBase(AppSubsystem):
             "mode": self._mode,
             "active": self._active,
             "last_action": self._last_action,
+            "perception": self._observer.status() if self._observer else None,
             "last_result": self._last_result,
             "reason": reason,
             "ts": self.now_ns(),
         }
+
+    def _publish_radar_sample(self) -> None:
+        # The action worker may be waiting on navigation or the gripper.
+        # Report new observations without changing its action or target lock.
+        try:
+            with self._status_lock:
+                if self._active:
+                    self._publish_status(reason="radar.sample")
+        except Exception as exc:
+            self.logger.warning("Radar", f"could not publish observation status: {exc}")
 
     def _publish_status(self, *, reason: str) -> dict[str, Any]:
         payload = self._status_payload(reason=reason)
@@ -343,6 +440,11 @@ class CleanerApplicationBase(AppSubsystem):
             self._active_navigation_operation_id = ""
 
     def _scan(self, *, max_range: float = 0.70) -> dict[str, Any]:
+        if self._observer:
+            return self._observer.latest(self.now_ns())
+        return self._query_radar(max_range=max_range)
+
+    def _query_radar(self, *, max_range: float) -> dict[str, Any]:
         if self._perception is None:
             raise RuntimeError("Application does not declare a perception API")
         result = extract_payload(
@@ -366,6 +468,8 @@ class CleanerApplicationBase(AppSubsystem):
             return {"detections": []}
         detections = result.get("detections")
         return {
+            "sample_id": result.get("sample_id"), "sampled_at_ns": result.get("sampled_at_ns"),
+            "session_id": result.get("session_id"), "freshness_ms": result.get("freshness_ms", 250),
             "detections": detections if isinstance(detections, list) else [],
             "source_frame_id": str(result.get("source_frame_id") or "cleaner_base"),
         }

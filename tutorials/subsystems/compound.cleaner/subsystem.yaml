@@ -55,7 +55,7 @@ spatial:
         requirement: perception
         port: sensor
       transform:
-        translation: [0.08, 0.03, 0.0]
+        translation: [0.0, 0.0, 0.0]
         rotation_xyzw: [0.0, 0.0, 0.13052619222005157, 0.9914448613738104]
     - name: gnss_antenna_on_body
       parent:

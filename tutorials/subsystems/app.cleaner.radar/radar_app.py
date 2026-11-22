@@ -39,7 +39,7 @@ for _path in (_SUPPORT_PY, _LIB):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from common import parse_bool_text  # noqa: E402
+from common import WORLD_EVENT_SIZE, parse_bool_text  # noqa: E402
 from runtime import (  # noqa: E402
     default_manifest_path,
     default_user_data_path,
@@ -56,7 +56,8 @@ except ModuleNotFoundError as exc:
 
 from app_base import CleanerApplicationBase  # noqa: E402
 from navigation_math import body_pose_in_radar, radar_point_in_body  # noqa: E402
-from standard_types import APP_STATUS, EMPTY, pose  # noqa: E402
+from localization_math import planar_pose
+from standard_types import APP_STATUS, EMPTY, POSE_ESTIMATE, pose  # noqa: E402
 
 
 BODY_FRAME_ID = "cleaner_base"
@@ -64,49 +65,52 @@ RADAR_FRAME_ID = "cleaner_radar"
 
 
 class RadarTargetQueue:
-    """Locks one visible target and queues other contacts by acquisition order."""
+    """Keep a map anchor across a sweep, but retire it after prolonged loss."""
 
-    def __init__(self) -> None:
-        self.active_id: str | None = None
-        self._pending: deque[str] = deque()
+    def __init__(self, *, loss_timeout_s: float = 4.2) -> None:
+        self.anchor: dict[str, Any] | None = None
+        self.sequence = 0
+        self.last_motion_end = 0.0
+        self._loss_timeout_s = loss_timeout_s
+        self._last_seen = 0.0
+        self._session_id: str | None = None
 
     def clear(self) -> None:
-        self.active_id = None
-        self._pending.clear()
+        self.anchor = None
+        self.last_motion_end = time.monotonic()
 
     def complete_active(self) -> None:
-        self.active_id = None
+        self.anchor = None
 
-    def select(self, detections: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
-        by_id = {
-            str(item.get("id") or ""): item
-            for item in detections
-            if isinstance(item, dict) and str(item.get("id") or "")
-        }
-        visible_ids = set(by_id)
-        lost_id: str | None = None
-        if self.active_id and self.active_id not in visible_ids:
-            lost_id = self.active_id
-            self.active_id = None
+    def select(self, contacts: list[dict[str, Any]], *, session_id: str | None = None) -> dict[str, Any] | None:
+        now = time.monotonic()
+        if session_id is not None and session_id != self._session_id:
+            self._session_id = session_id
+            self.complete_active()
+        if self.anchor is not None and now - self._last_seen >= self._loss_timeout_s:
+            self.complete_active()
+        if not contacts:
+            return None
+        if self.anchor is None:
+            contact = contacts[0]
+            self.sequence += 1
+            self.anchor = {"number": self.sequence, "x": contact["map_x"], "y": contact["map_y"]}
+            self._last_seen = now - float(contact.get("observation_age_ms", 0.0)) / 1000.0
+            return contact
 
-        self._pending = deque(
-            target_id
-            for target_id in self._pending
-            if target_id in visible_ids and target_id != self.active_id
-        )
-        queued = set(self._pending)
-        for target_id in by_id:
-            if target_id != self.active_id and target_id not in queued:
-                self._pending.append(target_id)
-                queued.add(target_id)
+        anchor = self.anchor
 
-        if self.active_id is None and self._pending:
-            self.active_id = self._pending.popleft()
-        return (by_id.get(self.active_id) if self.active_id else None), lost_id
+        def distance(contact: dict[str, Any]) -> float:
+            return math.hypot(contact["map_x"] - anchor["x"], contact["map_y"] - anchor["y"])
 
-    @property
-    def pending_count(self) -> int:
-        return len(self._pending)
+        nearest = min(contacts, key=distance)
+        if distance(nearest) > 0.015:
+            return None
+        # A changing ID can still describe the same stationary object; polling
+        # the same observation again must not extend the loss timeout.
+        observed = now - float(nearest.get("observation_age_ms", 0.0)) / 1000.0
+        self._last_seen = max(self._last_seen, observed)
+        return nearest
 
 
 class RadarCleanerApp(CleanerApplicationBase):
@@ -142,10 +146,15 @@ class RadarCleanerApp(CleanerApplicationBase):
         self._worker: threading.Thread | None = None
         self._progress_tick = 0
         self._targets = RadarTargetQueue()
+        self._pose_samples = deque(maxlen=160)
+        self._pose_lock = threading.Lock()
 
     def on_initialize(self) -> bool:
         if not super().on_initialize():
             return False
+        self.register_event_subscribe(
+            topic="pose_estimate", type=POSE_ESTIMATE, size=WORLD_EVENT_SIZE, callback=self._on_pose
+        )
         self.register_procedure("start", self._start, request_type=EMPTY, response_type=APP_STATUS)
         self.register_procedure("stop", self._stop, request_type=EMPTY, response_type=APP_STATUS)
         return True
@@ -211,44 +220,54 @@ class RadarCleanerApp(CleanerApplicationBase):
                 self._record_loop_error(action="radar.error", exc=exc)
                 self._stop_loop.wait(0.35)
 
+    def _on_pose(self, sample, timestamp, _timing=None):
+        if isinstance(sample, dict) and sample.get("frame_id") == "map":
+            with self._pose_lock:
+                self._pose_samples.append((int(timestamp), planar_pose(sample)))
+
+    def _status_payload_locked(self, *, reason):
+        payload = super()._status_payload_locked(reason=reason)
+        payload["target_lock"] = self._targets.anchor if self._active else None
+        return payload
+
     def _loop_once(self) -> None:
         scan = self._scan(max_range=self._scan_range)
-        detections = [
-            detection
-            for detection in scan.get("detections") or []
-            if isinstance(detection, dict) and detection.get("fresh") is True
-        ]
-        target, lost_target_id = self._targets.select(detections)
-        if target is None:
-            self._set_status(
-                action="radar.target_lost" if lost_target_id else "radar.no_target",
-                result={
-                    "scan_range": self._scan_range,
-                    "detections": len(detections),
-                    "lost_target_id": lost_target_id,
-                    "queued_targets": self._targets.pending_count,
-                },
-                active=True,
-            )
-            self._publish_progress(reason="radar.target_lost" if lost_target_id else "radar.no_target")
-            return
-
         source_frame_id = scan.get("source_frame_id")
         if source_frame_id not in {BODY_FRAME_ID, RADAR_FRAME_ID}:
             raise ValueError(f"unsupported radar observation frame: {source_frame_id!r}")
-        bearing_degrees = float(target["bearing_deg"])
-        sensor_distance = float(target["distance"])
-        if not math.isfinite(bearing_degrees) or not math.isfinite(sensor_distance) or sensor_distance <= 0.0:
-            raise ValueError("radar target requires finite bearing and positive distance")
-        sensor_bearing = math.radians(bearing_degrees)
-        sensor_x = math.cos(sensor_bearing) * sensor_distance
-        sensor_y = math.sin(sensor_bearing) * sensor_distance
+        since_motion_ms = (time.monotonic() - self._targets.last_motion_end) * 1000
+        tracks = [d for d in scan.get("detections", []) if isinstance(d, dict) and d.get("fresh") is True
+                  and float(d.get("observation_age_ms", 0)) + 200 < since_motion_ms]
+        with self._pose_lock:
+            poses = list(self._pose_samples)
         body_radar_transform = None
-        if source_frame_id == RADAR_FRAME_ID:
+        if tracks and source_frame_id == RADAR_FRAME_ID:
             body_radar_transform = self.lookup_frame_transform(BODY_FRAME_ID, RADAR_FRAME_ID)
-            body_x, body_y = radar_point_in_body(sensor_x, sensor_y, body_radar_transform)
-        else:
-            body_x, body_y = sensor_x, sensor_y
+        contacts = []
+        for d in tracks:
+            if not poses or not d.get("observed_at_sync_ns"):
+                continue
+            observed = int(d["observed_at_sync_ns"])
+            stamp, (x, y, yaw) = min(poses, key=lambda sample: abs(sample[0] - observed))
+            if abs(stamp - observed) > 350_000_000:
+                continue
+            bearing = math.radians(float(d["bearing_deg"]))
+            distance = float(d["distance"])
+            if not math.isfinite(distance) or distance <= 0 or not math.isfinite(bearing):
+                continue
+            bx, by = distance * math.cos(bearing), distance * math.sin(bearing)
+            if body_radar_transform is not None:
+                bx, by = radar_point_in_body(bx, by, body_radar_transform)
+            contacts.append({**d, "body_x": bx, "body_y": by,
+                             "map_x": x + math.cos(yaw)*bx - math.sin(yaw)*by,
+                             "map_y": y + math.sin(yaw)*bx + math.cos(yaw)*by})
+        target = self._targets.select(contacts, session_id=scan.get("session_id"))
+        if target is None:
+            reason = "radar.awaiting_rescan" if self._targets.anchor else "radar.no_target"
+            self._set_status(action=reason, result={"scan_range": self._scan_range, "detections": len(contacts)}, active=True)
+            self._publish_progress(reason=reason)
+            return
+        body_x, body_y = target["body_x"], target["body_y"]
         body_distance = math.hypot(body_x, body_y)
         body_bearing = math.atan2(body_y, body_x)
         if (
@@ -256,6 +275,7 @@ class RadarCleanerApp(CleanerApplicationBase):
             and abs(math.degrees(body_bearing)) < self._collect_bearing_deg
         ):
             self._collect_target(target, body_distance=body_distance)
+            self._targets.last_motion_end = time.monotonic()
             return
 
         stand_off = max(self._collect_distance * 0.82, self._minimum_collect_distance)
@@ -263,6 +283,8 @@ class RadarCleanerApp(CleanerApplicationBase):
         # intentional: targets closer than the minimum reach require the base
         # to move away before attempting collection.
         travel = body_distance - stand_off
+        if self._minimum_collect_distance <= body_distance < self._collect_distance:
+            travel = 0.0  # Already within reach: align the gripper by turning in place.
         body_goal_x = math.cos(body_bearing) * travel
         body_goal_y = math.sin(body_bearing) * travel
         if source_frame_id == RADAR_FRAME_ID:
@@ -280,6 +302,7 @@ class RadarCleanerApp(CleanerApplicationBase):
             should_cancel=self._stop_loop.is_set,
             timeout_s=8.0,
         )
+        self._targets.last_motion_end = time.monotonic()
         if not bool(navigation.get("completed")):
             if str(navigation.get("state") or "") != "canceled":
                 self._set_status(

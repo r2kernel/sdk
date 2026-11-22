@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -12,12 +13,13 @@ for path in (ROOT / "sdk" / "python", TUTORIALS / "lib"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from app_base import CleanerApplicationBase  # noqa: E402
+from app_base import CleanerApplicationBase, RadarObserver  # noqa: E402
 
 
 def make_app() -> tuple[CleanerApplicationBase, dict[str, bool]]:
     app = CleanerApplicationBase.__new__(CleanerApplicationBase)
     app._mode = "test"
+    app._observer = None
     transport = {"active": True}
     app.start_event_transport = Mock(side_effect=lambda: transport.__setitem__("active", True))
     app.stop_event_transport = Mock(side_effect=lambda: transport.__setitem__("active", False))
@@ -80,6 +82,33 @@ class CleanerApplicationBaseLifecycleTest(unittest.TestCase):
         app.stop_procedure_server.assert_called_once_with()
         app.stop_event_transport.assert_called_once_with()
         self.assertFalse(transport["active"])
+
+
+    def test_radar_status_advances_while_action_remains_active(self) -> None:
+        app, _ = make_app()
+        app._active = True
+        app._status_lock = threading.RLock()
+        samples = iter([1, 2])
+        second_sample = threading.Event()
+        published = []
+
+        def query():
+            return {"sample_id": next(samples, 2), "session_id": "test"}
+
+        def publish(*, reason):
+            published.append((reason, app._observer.status()["sample_id"]))
+            if len(published) == 2:
+                second_sample.set()
+
+        app._publish_status.side_effect = publish
+        app._observer = RadarObserver(query, app._publish_radar_sample)
+        app._observer.start()
+        try:
+            self.assertTrue(second_sample.wait(2))
+        finally:
+            app._observer.stop()
+        self.assertEqual(published, [("radar.sample", 1), ("radar.sample", 2)])
+        self.assertIsNone(app._observer.status()["sample_id"])
 
 
 if __name__ == "__main__":

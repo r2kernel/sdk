@@ -27,6 +27,7 @@ from device_gateway import (  # noqa: E402
     RADAR_CYCLE_TOPIC,
     DeviceGatewaySubsystem,
 )
+from radar_mount import RadarMount  # noqa: E402
 from radar_profile import validate_radar_cycle_response  # noqa: E402
 
 
@@ -150,20 +151,21 @@ class RadarSourceSimulatorTest(unittest.TestCase):
 
         arena = ArenaSimulator(now_ns=FakeClock())
 
-        self.assertEqual(translation, [0.08, 0.03, 0.0])
+        self.assertEqual(translation, [0.0, 0.0, 0.0])
         self.assertAlmostEqual(manifest_yaw, math.radians(15.0), places=12)
         self.assertAlmostEqual(arena._radar_mount.translation_x_m, translation[0], places=12)
         self.assertAlmostEqual(arena._radar_mount.translation_y_m, translation[1], places=12)
         self.assertAlmostEqual(arena._radar_mount.yaw_rad, manifest_yaw, places=12)
         inactive_scan = arena.start_snapshot()["scan"]
         self.assertEqual(inactive_scan["mode"], "none")
-        self.assertAlmostEqual(inactive_scan["sensor_pose"]["x"], 0.26, places=9)
-        self.assertAlmostEqual(inactive_scan["sensor_pose"]["y"], 0.53, places=9)
+        self.assertAlmostEqual(inactive_scan["sensor_pose"]["x"], 0.18, places=9)
+        self.assertAlmostEqual(inactive_scan["sensor_pose"]["y"], 0.50, places=9)
         self.assertAlmostEqual(inactive_scan["sensor_pose"]["heading"], manifest_yaw, places=9)
 
-    def test_stationary_radar_returns_use_manifest_offset_and_sensor_frame(self) -> None:
+    def test_stationary_radar_returns_use_mount_offset_and_sensor_frame(self) -> None:
         clock = FakeClock()
         arena = ArenaSimulator(now_ns=clock)
+        arena._radar_mount = RadarMount(0.08, 0.03, math.radians(15.0))
         arena.reset({"count": 0})
         sensor_x, sensor_y, sensor_heading = arena._radar_pose_locked()
         target_sensor_bearing_rad = math.radians(5.0)
@@ -201,6 +203,7 @@ class RadarSourceSimulatorTest(unittest.TestCase):
     def test_rotating_radar_radial_velocity_includes_mount_lever_arm(self) -> None:
         clock = FakeClock()
         arena = ArenaSimulator(now_ns=clock)
+        arena._radar_mount = RadarMount(0.08, 0.03, math.radians(15.0))
         arena.reset({"count": 0})
         initial_time_ns = clock.now_ns
         arena._radar_epoch_ns = initial_time_ns - 750_000_000

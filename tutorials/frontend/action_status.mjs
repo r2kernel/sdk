@@ -84,12 +84,17 @@ export function createActionStatusView({ state, elements, motionCommands }) {
     if (!payload || typeof payload !== 'object') {
       return;
     }
+    if (elements.radarSample) {
+      elements.radarSample.textContent = String(payload.perception?.sample_id ?? '—');
+    }
     const actionText = String(payload.last_action || '');
     if (actionText.startsWith('learned_radar.')) {
       const action = actionText.replace(/^learned_radar\./, '');
       const result = unwrapPayload(payload.last_result || {});
       let actionState = payload.active ? 'running' : 'idle';
-      if (action === 'explore') {
+      if (action === 'survey') {
+        actionState = 'waiting';
+      } else if (action === 'explore') {
         actionState = 'searching';
       } else if (action === 'approach') {
         actionState = 'tracking';
@@ -109,7 +114,8 @@ export function createActionStatusView({ state, elements, motionCommands }) {
         elements.policyModel.textContent = `${result?.policy || 'behavior_cloning_mlp'} ${result?.model_sha256 || ''}`.trim();
         elements.policyObservation.textContent = observation.detected
           ? `${observation.target_id || 'target'} ${Number(observation.distance || 0).toFixed(2)} m`
-          : 'no target · active exploration';
+          : ({ survey: 'Scanning before moving', waiting_sample: 'Waiting for pickup confirmation', explore: 'No contact · exploring' }[action] || '—');
+        if (observation.source === 'tracked_pose') elements.policyObservation.textContent += ' · pose update';
         elements.policyProposed.textContent = proposed.linear === undefined
           ? '—'
           : `v ${Number(proposed.linear).toFixed(2)} · ω ${Number(proposed.angular).toFixed(2)}`;
@@ -131,7 +137,7 @@ export function createActionStatusView({ state, elements, motionCommands }) {
       const action = actionText.replace(/^radar\./, '');
       const result = unwrapPayload(payload.last_result || {});
       let actionState = payload.active ? 'running' : 'idle';
-      if (action === 'no_target' || action === 'target_lost') {
+      if (action === 'no_target' || action === 'target_lost' || action === 'awaiting_rescan') {
         actionState = 'waiting';
       } else if (action === 'fault' || action === 'error' || action.endsWith('_failed')) {
         actionState = 'failed';
@@ -140,11 +146,12 @@ export function createActionStatusView({ state, elements, motionCommands }) {
       } else if (action === 'stop') {
         actionState = 'stopped';
       }
+      const label = { no_target: 'No fresh radar contact', awaiting_rescan: 'Waiting for next sweep', target_lost: 'Target lost' }[action] || action;
       const steps = Array.isArray(result?.steps)
         ? result.steps
-        : [{ name: action || 'radar', state: actionState, detail: result }];
+        : [{ name: payload.target_lock?.number ? `Target ${payload.target_lock.number}` : label, state: actionState, detail: result }];
       setActionStatus({
-        action,
+        action: label,
         actionState,
         steps,
         message: result?.error || '',

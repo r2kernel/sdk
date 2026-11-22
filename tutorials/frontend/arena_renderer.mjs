@@ -4,7 +4,7 @@
 // reads that state, except for the burn-effect list it animates.
 import { radarDetectionWorldPoint, radarSensorPose, visibleScanRange } from './scan_visualization.mjs?v=robot-cleaner-world-19';
 
-const BURN_EFFECT_DURATION_MS = 1200;
+const BURN_EFFECT_DURATION_MS = 3200;
 
 export function clampValue(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -183,6 +183,49 @@ export function createArenaRenderer({ state, canvas }) {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  let markedTarget = null;
+
+  function drawTarget(metrics) {
+    const lock = state.app?.active && state.app.target_lock;
+    if (!lock || !Number.isFinite(lock.x) || !Number.isFinite(lock.y)) {
+      markedTarget = null;
+      canvas.setAttribute('aria-label', 'Robot cleaner arena');
+      return;
+    }
+    const trash = state.world?.trash || [];
+    if (!markedTarget || markedTarget.lock !== lock.number || markedTarget.x !== lock.x || markedTarget.y !== lock.y) {
+      const nearest = trash.filter(item => item.state === 'loose')
+        .map(item => ({item, distance: Math.hypot(item.x - lock.x, item.y - lock.y)}))
+        .sort((a, b) => a.distance - b.distance)[0];
+      markedTarget = {lock: lock.number, x: lock.x, y: lock.y,
+        item: nearest && nearest.distance <= 0.015 ? nearest.item.id : null};
+    }
+    const item = trash.find(item => item.id === markedTarget.item);
+    if (!item && markedTarget.item) return;
+    const p = toCanvas(item || lock, metrics);
+    const r = Math.max(15, p.size * 0.032);
+    const label = 'TARGET ' + String(lock.number).padStart(2, '0');
+    canvas.setAttribute('aria-label', 'Robot cleaner arena, ' + label);
+    ctx.save();
+    ctx.strokeStyle = '#72f6ff';
+    ctx.lineWidth = Math.max(2, r * 0.13);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+    ctx.stroke();
+    const fontSize = Math.max(13, Math.round(r * 0.72));
+    ctx.font = 'bold ' + fontSize + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const width = ctx.measureText(label).width + 12;
+    const cy = p.y > r + fontSize * 2 ? p.y - r - fontSize : p.y + r + fontSize;
+    const cx = Math.max(width/2, Math.min(metrics.width - width/2, p.x));
+    ctx.fillStyle = '#073039';
+    ctx.fillRect(cx-width/2, cy-fontSize*0.78, width, fontSize*1.56);
+    ctx.fillStyle = '#b2fcff';
+    ctx.fillText(label, cx, cy);
+    ctx.restore();
   }
 
   function drawScan(metrics) {
@@ -462,6 +505,7 @@ export function createArenaRenderer({ state, canvas }) {
     drawLocalizationEstimate(metrics, robot);
     drawRobot(metrics, robot);
     drawBurnEffects(metrics);
+    drawTarget(metrics);
   }
 
   function startRenderLoop() {

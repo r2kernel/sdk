@@ -1,7 +1,7 @@
 import { worldStateIsStale } from './world_state_order.mjs';
 import { decodePoseEstimateBase64 } from './localization_codec.mjs?v=robot-cleaner-localization-1';
-import { actionStateFor, actionStepsFor, createActionStatusView } from './action_status.mjs?v=robot-cleaner-world-23';
-import { burnedCount, createArenaRenderer } from './arena_renderer.mjs?v=robot-cleaner-world-23';
+import { actionStateFor, actionStepsFor, createActionStatusView } from './action_status.mjs?v=robot-cleaner-world-25';
+import { burnedCount, createArenaRenderer } from './arena_renderer.mjs?v=robot-cleaner-world-24';
 import { extractWorldState, parsePayload, unwrapPayload } from './payloads.mjs?v=robot-cleaner-world-23';
 
 const APP_TOPIC = 'robot_cleaner/app/status';
@@ -51,6 +51,7 @@ const elements = {
   remainingCount: document.getElementById('remaining-count'),
   payloadCount: document.getElementById('payload-count'),
   burnedCount: document.getElementById('burned-count'),
+  radarSample: document.getElementById('radar-sample'),
   localizationError: document.getElementById('localization-error'),
   worldView: document.getElementById('world-view'),
   logView: document.getElementById('log-view'),
@@ -122,7 +123,7 @@ function suggestedWsBase() {
     return 'ws://127.0.0.1:8001';
   }
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${window.location.hostname}:8001`;
+  return `${scheme}://${window.location.host}`;
 }
 
 function suggestedSimBase() {

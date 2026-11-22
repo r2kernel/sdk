@@ -118,7 +118,10 @@ class ArenaSimulator:
             self._last_motion_ns = now_ns
             self._drive_until_ns = now_ns if immediate_stop else now_ns + int(dt * 1_000_000_000)
             self._sync_held_trash_locked()
-            return self._snapshot_locked(reason="apply_drive")
+            snapshot = self._snapshot_locked(reason="apply_drive")
+            snapshot["base_axis_travel"] = list(self._base_travel)
+            snapshot["base_travel_epoch"] = self._base_travel_epoch
+            return snapshot
 
     def set_arm(self, params: dict[str, Any] | None) -> dict[str, Any]:
         params = params or {}
@@ -379,6 +382,8 @@ class ArenaSimulator:
             "target_wz": 0.0,
             "velocity_frame": "base_link",
         }
+        self._base_travel = [0.0, 0.0, 0.0]
+        self._base_travel_epoch = uuid.uuid4().hex
         self._trash = trash_layout(seed=seed, count=count)
         self._last_scan = self._inactive_scan()
         self._last_motion_ns = now_ns
@@ -698,6 +703,10 @@ class ArenaSimulator:
             vy = float(self._robot["vy"])
             wz = float(self._robot["wz"])
             if abs(vx) > 1e-6 or abs(vy) > 1e-6 or abs(wz) > 1e-6:
+                # Integrate the three simulated drive axes (metres, metres, radians).
+                self._base_travel[0] += vx * speed * dt
+                self._base_travel[1] += vy * speed * dt
+                self._base_travel[2] += wz * turn_rate * dt
                 heading = float(self._robot["heading"])
                 if str(self._robot.get("velocity_frame") or "base_link") == "base_link":
                     world_vx = math.cos(heading) * vx - math.sin(heading) * vy

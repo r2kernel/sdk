@@ -97,6 +97,51 @@ class MobileComponentApiTest(unittest.TestCase):
             self.assertFalse(component.publish_event(topic="odometry", value=refused))
             self.assertEqual(component._runtime.published[-1], (topic, sample))
 
+    def test_arena_reset_and_restart_restore_heading_without_fake_translation(self) -> None:
+        from servo_simulator import actuator_state_from_simulator, base_travel_detail
+        with patch.object(sys, "path", [str(TUTORIALS / "simulator"), *sys.path]):
+            from arena import ArenaSimulator
+
+        now = 10_000_000_000
+        arena = ArenaSimulator(now_ns=lambda: now)
+        component = self._component()
+        component._last_base_travel = None
+        component._spatial_x = component._spatial_y = component._spatial_heading = 0.0
+        component._report_body_transform = Mock()
+
+        def move(vx: float, wz: float, *, dt: float = 0.5) -> None:
+            snapshot = arena.apply_drive({"vx": vx, "wz": wz, "dt": dt})
+            command = {"axis": "base"}
+            component._last_world = {"state": actuator_state_from_simulator(command, snapshot, servo_on=True),
+                                     "detail": base_travel_detail(command, snapshot)}
+            MobileControllerSubsystem._integrate_body_transform(component, {"vx": vx, "wz": wz, "dt": dt})
+
+        def pose() -> tuple[float, float, float]:
+            return component._spatial_x, component._spatial_y, component._spatial_heading
+
+        move(1, 0)
+        now += 310_000_000
+        move(0, 1)
+        now += 270_000_000
+        move(1, 0)
+        now += 250_000_000
+        move(0, 0, dt=0.02)
+        before_reset = pose()
+        self.assertGreater(before_reset[0], 0.15)
+        self.assertGreater(before_reset[2], 0.3)
+        arena.reset({})
+        move(0, 0, dt=0.02)
+        self.assertEqual(pose(), (*before_reset[:2], 0.0))
+        move(1, 0)
+        now += 180_000_000
+        move(0, 0, dt=0.02)
+        before_restart = pose()
+        self.assertGreater(before_restart[0], before_reset[0])
+        self.assertAlmostEqual(before_restart[1], before_reset[1])
+        arena = ArenaSimulator(now_ns=lambda: now)
+        move(0, 0, dt=0.02)
+        self.assertEqual(pose(), (*before_restart[:2], 0.0))
+
     def test_procedure_dispatches_timed_control_with_component_generated_bounded_validity(self) -> None:
         component = self._component()
         component._last_servo_tick_ns = 900_000_000

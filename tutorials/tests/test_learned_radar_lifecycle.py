@@ -35,6 +35,13 @@ def make_app() -> LearnedRadarCleanerApp:
     app._search_period = 32.0
     app._search_started = time.monotonic()
     app._active_target_id = None
+    app._target_point = None
+    app._radar_session_id = None
+    app._survey_until_ns = 0
+    app._target_seen_ns = app._ignore_before_ns = app._target_number = 0
+    app.now_ns = Mock(return_value=100)
+    app._pose_lock = threading.Lock()
+    app._pose_history = [(99, (0.18, 0.50, 0.0))]
     app._progress_tick = 0
     app._model_sha256 = "test-model"
     app._model = Mock()
@@ -54,11 +61,35 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
         app = make_app()
 
         self.assertIsNone(
-            app._select_detection(
-                [{"id": "stale-target", "distance": 0.12, "bearing_deg": 0.0, "fresh": False}]
-            )
+            app._tracked_observation({"source_frame_id":"cleaner_base", "detections":[{"id":"stale-target","fresh":False}]}, app._fresh_pose())
         )
         self.assertIsNone(app._active_target_id)
+
+    def test_new_radar_session_drops_the_previous_map_target(self) -> None:
+        app = make_app()
+        fresh = {"id": "old", "fresh": True, "observed_at_sync_ns": 99,
+                 "distance": 0.15, "bearing_deg": 0.0}
+        scan = {"source_frame_id": "cleaner_base", "session_id": "old", "detections": [fresh]}
+        self.assertTrue(app._adopt_radar_session(scan["session_id"]))
+        self.assertIsNotNone(app._tracked_observation(scan, app._fresh_pose()))
+        self.assertIsNotNone(app._tracked_observation({**scan, "detections": []}, app._fresh_pose()))
+        self.assertTrue(app._adopt_radar_session("new"))
+        self.assertIsNone(app._active_target_id)
+
+    def test_new_session_refreshes_odom_and_surveys_before_driving_away(self) -> None:
+        app = make_app()
+        app._scan = Mock(return_value={"source_frame_id": "cleaner_base", "session_id": "new", "detections": []})
+        app._drive = Mock(return_value={"accepted": True})
+        app._loop_once()
+        app._stop_drive.assert_called_once_with()
+        app._fresh_pose.assert_not_called()
+        app._drive.assert_not_called()
+        app._loop_once()
+        self.assertEqual(app._stop_drive.call_count, 2)
+        app._drive.assert_not_called()
+        app.now_ns.return_value = app._survey_until_ns
+        app._loop_once()
+        app._drive.assert_called_once()
 
     def test_delayed_scan_cannot_drive_after_stop_and_worker_is_retained(self) -> None:
         app = make_app()
@@ -69,7 +100,7 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
         def blocked_scan(**_kwargs):
             entered.set()
             self.assertTrue(release.wait(5.0))
-            return {"detections": []}
+            return {"source_frame_id":"cleaner_base", "detections": []}
 
         app._scan = blocked_scan
         app._drive = lambda **_kwargs: drive_calls.append("drive") or {"accepted": True}
@@ -93,7 +124,7 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
         self.assertIsNone(app._worker)
         self.assertEqual(drive_calls, [])
 
-        app._scan = Mock(return_value={"detections": []})
+        app._scan = Mock(return_value={"source_frame_id":"cleaner_base", "detections": []})
         app._start({})
         restarted_worker = app._worker
         self.assertIsNotNone(restarted_worker)
@@ -114,7 +145,7 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
                     return_value={
                         "source_frame_id": "cleaner_base",
                         "detections": [
-                            {"id": "target", "distance": 0.12, "bearing_deg": 0.0, "fresh": True}
+                            {"id": "target", "distance": 0.12, "bearing_deg": 0.0, "fresh": True, "observed_at_sync_ns": 99}
                         ]
                     }
                 )
@@ -206,6 +237,30 @@ class LearnedRadarObservationTest(unittest.TestCase):
         app._drive = Mock(return_value={"accepted": True})
         return app
 
+    def test_warm_reset_picks_fresh_near_contact_before_survey_expires(self) -> None:
+        app = self.prepare_loop(self.sensor_detection(0.21, 0.0))
+        app._radar_session_id = "old"
+        app._target_point = (0.7, 0.5)
+        app._active_target_id = "old-lock"
+        scan = app._scan.return_value
+        scan["session_id"] = "reset"
+        app._loop_once()
+        self.assertIsNone(app._active_target_id)
+        app._drive.assert_not_called()
+
+        now = app._ignore_before_ns + 1_800_000_000
+        app.now_ns.return_value = now
+        app._pose_history.append((now - 1, app._fresh_pose()))
+        scan["detections"] = [
+            {**self.sensor_detection(0.24, 0.06), "id": "far", "observed_at_sync_ns": now - 1},
+            {**self.sensor_detection(0.21, 0.0), "id": "near", "observed_at_sync_ns": now - 1},
+        ]
+        self.assertLess(now, app._survey_until_ns)
+        app._loop_once()
+        self.assertEqual(app._active_target_id, "near")
+        self.assertEqual(app._set_status.call_args.kwargs["action"], "learned_radar.approach")
+        app._drive.assert_called_once()
+
     def test_mounted_observation_reaches_model_in_body_coordinates(self) -> None:
         raw = self.sensor_detection(0.28, 0.06)
         app = self.prepare_loop(raw)
@@ -253,7 +308,7 @@ class LearnedRadarObservationTest(unittest.TestCase):
         app._collect_target.assert_not_called()
         self.assertEqual(app._model.predict.call_args.args[0][0], 0.0)
 
-    def test_retained_target_waits_without_stale_inference_then_reacquires(self) -> None:
+    def test_retained_target_drives_from_pose_between_fresh_returns(self) -> None:
         raw = self.sensor_detection(0.28, 0.06)
         app = self.prepare_loop(raw)
         app._collect_target = Mock()
@@ -266,17 +321,12 @@ class LearnedRadarObservationTest(unittest.TestCase):
 
         app._loop_once(1, app._stop_loop)
 
-        app._stop_drive.assert_called_once_with()
-        app._model.predict.assert_not_called()
-        app._drive.assert_not_called()
-        app.lookup_frame_transform.assert_not_called()
+        app._drive.assert_called_once()
+        app._model.predict.assert_called_once()
         app._collect_target.assert_not_called()
-        self.assertEqual(app._active_target_id, raw["id"])
-        waiting = app._set_status.call_args.kwargs
-        self.assertEqual(waiting["action"], "learned_radar.waiting_sample")
-        self.assertIsNone(waiting["result"]["proposed"])
-        self.assertIsNone(waiting["result"]["observation"]["distance"])
-
+        self.assertEqual(app._set_status.call_args.kwargs["result"]["observation"]["source"], "tracked_pose")
+        app._drive.reset_mock()
+        app._model.predict.reset_mock()
         app._scan.return_value = {"source_frame_id": "cleaner_radar", "detections": [raw]}
         app._loop_once(1, app._stop_loop)
         app._model.predict.assert_called_once()
@@ -286,6 +336,7 @@ class LearnedRadarObservationTest(unittest.TestCase):
     def test_retired_target_resumes_exploration(self) -> None:
         app = self.prepare_loop(self.sensor_detection(0.28, 0.06))
         app._loop_once(1, app._stop_loop)
+        app.now_ns.return_value += 5_000_000_000
         app._model.predict.reset_mock()
         app._scan.return_value = {"source_frame_id": "cleaner_radar", "detections": []}
 
@@ -296,14 +347,14 @@ class LearnedRadarObservationTest(unittest.TestCase):
         self.assertEqual(app._set_status.call_args.kwargs["action"], "learned_radar.explore")
 
     def test_retained_active_target_has_priority_over_new_fresh_target(self) -> None:
-        app = make_app()
-        app._active_target_id = "active"
-        alternative = {"id": "alternative", "fresh": True, "distance": 0.10, "bearing_deg": 0.0}
-
-        self.assertIsNone(app._select_detection([{"id": "active", "fresh": False}, alternative]))
-        self.assertEqual(app._active_target_id, "active")
-        self.assertEqual(app._select_detection([alternative]), alternative)
-        self.assertEqual(app._active_target_id, "alternative")
+        raw = self.sensor_detection(0.27, 0.05)
+        app = self.prepare_loop(raw)
+        app._loop_once(1, app._stop_loop)
+        anchor = app._target_point
+        app._scan.return_value["detections"] = [{**raw, "id":"other", "bearing_deg":-90.0}]
+        app._loop_once(1, app._stop_loop)
+        self.assertEqual(app._target_point, anchor)
+        self.assertEqual(app._set_status.call_args.kwargs["result"]["observation"]["source"], "tracked_pose")
 
     def test_canceled_run_cannot_issue_waiting_stop(self) -> None:
         app = make_app()

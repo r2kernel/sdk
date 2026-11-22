@@ -12,6 +12,7 @@ for path in (ROOT / "lib", ROOT / "learning" / "radar_policy"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from radar_mount import RadarMount
 from evaluate import eligible_seeds, run_episode  # noqa: E402
 from learned_radar_policy import RadarPolicyModel, feature_vector  # noqa: E402
 
@@ -58,7 +59,9 @@ class LearnedRadarPolicyTest(unittest.TestCase):
         model = Mock()
         model.predict.return_value = [0.0, 0.0]
 
-        with patch("evaluate.ArenaSimulator", return_value=arena):
+        with patch("evaluate.ArenaSimulator", return_value=arena), patch(
+            "evaluate.load_radar_mount", return_value=RadarMount(0.08, 0.03, yaw)
+        ):
             result = run_episode(model, seed=7, max_steps=1, dt=0.12)
 
         self.assertTrue(result["reached"])
@@ -102,7 +105,9 @@ class LearnedRadarPolicyTest(unittest.TestCase):
         model = Mock()
         model.predict.return_value = [0.1, 0.0]
 
-        with patch("evaluate.ArenaSimulator", return_value=arena):
+        with patch("evaluate.ArenaSimulator", return_value=arena), patch(
+            "evaluate.load_radar_mount", return_value=RadarMount(0.08, 0.03, yaw)
+        ):
             result = run_episode(model, seed=7, max_steps=3, dt=0.12)
 
         self.assertTrue(result["reached"])

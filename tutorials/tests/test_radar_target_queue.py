@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import sys
 import unittest
+import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -28,38 +29,55 @@ def radar_mount_transform() -> dict[str, object]:
 class RadarTargetQueueTest(unittest.TestCase):
     def test_new_contacts_do_not_replace_active_target(self) -> None:
         queue = RadarTargetQueue()
-        first = {"id": "trash-1", "distance": 0.25}
-        second = {"id": "trash-2", "distance": 0.10}
-
-        target, lost = queue.select([first])
-        self.assertEqual(target["id"], "trash-1")
-        self.assertIsNone(lost)
-
-        target, lost = queue.select([second, first])
-        self.assertEqual(target["id"], "trash-1")
-        self.assertIsNone(lost)
-        self.assertEqual(queue.pending_count, 1)
-
+        first = {"id": "a", "map_x": 0.3, "map_y": 0.5}
+        other = {"id": "b", "map_x": 0.4, "map_y": 0.5}
+        same_after_turn = {**first, "id": "new", "map_x": 0.301}
+        self.assertEqual(queue.select([first]), first)
+        anchor = queue.anchor.copy()
+        self.assertEqual(queue.select([other, same_after_turn]), same_after_turn)
+        self.assertEqual(queue.anchor, anchor)
         queue.complete_active()
-        target, lost = queue.select([second])
-        self.assertEqual(target["id"], "trash-2")
-        self.assertIsNone(lost)
+        self.assertEqual(queue.select([other]), other)
+        self.assertNotEqual(queue.anchor["number"], anchor["number"])
 
-    def test_lost_contacts_are_not_followed_from_stale_coordinates(self) -> None:
+    def test_empty_sweep_and_reused_id_do_not_replace_lock(self) -> None:
         queue = RadarTargetQueue()
-        queue.select([{"id": "trash-1", "distance": 0.25}])
+        first = {"id": "a", "map_x": 0.3, "map_y": 0.5}
+        queue.select([first])
+        anchor = queue.anchor.copy()
+        self.assertIsNone(queue.select([]))
+        self.assertIsNone(queue.select([{**first, "map_y": 0.55}]))
+        self.assertEqual(queue.anchor, anchor)
+        self.assertEqual(queue.select([first]), first)
 
-        target, lost = queue.select([])
+    def test_timeout_retires_an_unconfirmed_lock_even_when_its_last_sample_repeats(self) -> None:
+        queue = RadarTargetQueue()
+        first = {"id": "a", "map_x": 0.30, "map_y": 0.50}
+        other = {"id": "b", "map_x": 0.40, "map_y": 0.50}
+        with patch("radar_app.time.monotonic", side_effect=[100.0, 100.5, 104.1, 104.3]):
+            self.assertEqual(queue.select([first]), first)
+            queue.select([{**first, "observation_age_ms": 500}])
+            self.assertIsNone(queue.select([other]))
+            self.assertEqual(queue.anchor["number"], 1)
+            self.assertEqual(queue.select([other]), other)
+            self.assertEqual(queue.anchor["number"], 2)
 
-        self.assertIsNone(target)
-        self.assertEqual(lost, "trash-1")
-        self.assertEqual(queue.pending_count, 0)
+    def test_new_radar_session_retires_the_previous_lock(self) -> None:
+        queue = RadarTargetQueue()
+        first = {"id": "a", "map_x": 0.30, "map_y": 0.50}
+        other = {"id": "b", "map_x": 0.40, "map_y": 0.50}
+        queue.select([first], session_id="before-reset")
+        self.assertIsNone(queue.select([other], session_id="before-reset"))
+        self.assertEqual(queue.select([other], session_id="after-reset"), other)
+        self.assertEqual(queue.anchor["number"], 2)
 
 
 class RadarNavigationTest(unittest.TestCase):
     def test_collect_extension_uses_body_distance_not_sensor_range(self) -> None:
         app = RadarCleanerApp.__new__(RadarCleanerApp)
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         app._set_status = Mock()
         app._publish_status = Mock()
         app._open_gripper = Mock(return_value={"opened": True})
@@ -82,6 +100,8 @@ class RadarNavigationTest(unittest.TestCase):
         app._collect_bearing_deg = 5.0
         app._minimum_collect_distance = 0.07
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         transform = radar_mount_transform()
         radar_x, radar_y, _ = body_pose_in_radar(0.15, 0.0, 0.0, transform)
         app._scan = Mock(return_value={
@@ -90,7 +110,7 @@ class RadarNavigationTest(unittest.TestCase):
                 "id": "trash-mounted",
                 "distance": math.hypot(radar_x, radar_y),
                 "bearing_deg": math.degrees(math.atan2(radar_y, radar_x)),
-                "fresh": True,
+                "fresh": True, "observed_at_sync_ns": 1,
             }],
         })
         app.lookup_frame_transform = Mock(return_value=transform)
@@ -113,6 +133,8 @@ class RadarNavigationTest(unittest.TestCase):
         app._stop_loop = Mock()
         app._stop_loop.is_set.return_value = False
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         transform = radar_mount_transform()
         radar_x, radar_y, _ = body_pose_in_radar(0.28, 0.0, 0.0, transform)
         app._scan = Mock(return_value={
@@ -121,7 +143,7 @@ class RadarNavigationTest(unittest.TestCase):
                 "id": "trash-mounted-far",
                 "distance": math.hypot(radar_x, radar_y),
                 "bearing_deg": math.degrees(math.atan2(radar_y, radar_x)),
-                "fresh": True,
+                "fresh": True, "observed_at_sync_ns": 1,
             }],
         })
         app.lookup_frame_transform = Mock(return_value=transform)
@@ -153,6 +175,8 @@ class RadarNavigationTest(unittest.TestCase):
         app._stop_loop = Mock()
         app._stop_loop.is_set.return_value = False
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         app._scan = Mock(
             return_value={
                 "source_frame_id": "cleaner_base",
@@ -163,7 +187,7 @@ class RadarNavigationTest(unittest.TestCase):
                         "bearing_deg": 20.0,
                         "relative_x": 0.2631,
                         "relative_y": 0.0958,
-                        "fresh": True,
+                        "fresh": True, "observed_at_sync_ns": 1,
                     }
                 ],
             }
@@ -191,6 +215,8 @@ class RadarNavigationTest(unittest.TestCase):
         app._stop_loop = Mock()
         app._stop_loop.is_set.return_value = False
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         app._scan = Mock(
             return_value={
                 "source_frame_id": "cleaner_base",
@@ -201,7 +227,7 @@ class RadarNavigationTest(unittest.TestCase):
                         "bearing_deg": 0.0,
                         "relative_x": 0.02,
                         "relative_y": 0.0,
-                        "fresh": True,
+                        "fresh": True, "observed_at_sync_ns": 1,
                     }
                 ],
             }
@@ -223,6 +249,8 @@ class RadarNavigationTest(unittest.TestCase):
         app._scan_range = 0.30
         app._stop_loop = Mock()
         app._targets = RadarTargetQueue()
+        app._pose_lock = threading.Lock()
+        app._pose_samples = [(1, (0., 0., 0.))]
         app._scan = Mock(
             return_value={
                 "source_frame_id": "cleaner_radar",
