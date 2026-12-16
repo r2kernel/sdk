@@ -10,6 +10,12 @@ import time
 SLOT_SIZE = 256
 SLOT_COUNT = 64
 MISSING_REGISTRATION = "status requires an existing authenticated registration"
+RESERVED_NAME_REFUSAL = {
+    "status": "error",
+    "error_code": "reserved_name",
+    "retryable": False,
+    "error": "subsystem name is reserved for a backend-owned transport participant",
+}
 
 
 class RecordingLogger:
@@ -51,8 +57,8 @@ class FakeControl:
         # A registration reply held this long (a slow Control); register_started is set when one arrives.
         self.register_delay_s = 0.0
         self.register_started = threading.Event()
-        # Refusal reasons answered, in order, to the next registrations.
-        self.registration_refusals: list[str] = []
+        # Legacy refusal reasons or complete replies, in order, for the next registrations.
+        self.registration_refusals: list[str | dict] = []
         self._lock = threading.Lock()
         self._listener: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -119,6 +125,8 @@ class FakeControl:
             command = request.get("cmd")
             if command == "register_subsystem" and self.registration_refusals:
                 reason = self.registration_refusals.pop(0)
+                if isinstance(reason, dict):
+                    return reason
                 return {"status": "error", "error": f"subsystem registration refused ({reason})", "reason": reason}
             if command == "register_subsystem":
                 self.registrations[request["subsystem"]] = request

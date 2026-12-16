@@ -16,7 +16,7 @@ from unittest.mock import patch
 from r2kernel.core._event_registration import REGISTRATION_RETRY_REASONS, registration_retry_reason
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
 
-from fake_control_support import SLOT_COUNT, SLOT_SIZE, FakeControl, RecordingLogger
+from fake_control_support import RESERVED_NAME_REFUSAL, SLOT_COUNT, SLOT_SIZE, FakeControl, RecordingLogger
 
 
 class FirstRegistrationRetryTests(unittest.TestCase):
@@ -57,6 +57,7 @@ class FirstRegistrationRetryTests(unittest.TestCase):
                          "registration_gate_busy")
         self.assertIsNone(registration_retry_reason({"status": "error", "error": "x", "reason": "other"}))
         self.assertIsNone(registration_retry_reason({"res": "ok", "reason": "registration_gate_busy"}))
+        self.assertIsNone(registration_retry_reason(dict(RESERVED_NAME_REFUSAL, reason="registration_gate_busy")))
         self.assertIsNone(registration_retry_reason(None))
 
     def test_each_retry_reason_is_retried_and_the_start_succeeds(self) -> None:
@@ -76,6 +77,16 @@ class FirstRegistrationRetryTests(unittest.TestCase):
             self.runtimes.append(SubsystemRuntime(subsystem_name="qa.first.refused", logger=RecordingLogger(),
                                                   owner=object()))
         self.assertEqual(self._registrations(), 1)
+        self.assertFalse(os.path.exists(self.control.requests_since(0)[0]["notify_endpoint"]))
+
+    def test_permanent_refusal_fails_once_with_the_code_and_releases_the_endpoint(self) -> None:
+        self.control.registration_refusals.append(RESERVED_NAME_REFUSAL)
+        with self.assertRaisesRegex(RuntimeError, "reserved_name") as raised:
+            self.runtimes.append(SubsystemRuntime(subsystem_name="r2kernel-control-local", logger=RecordingLogger(),
+                                                  owner=object()))
+        self.assertIn(RESERVED_NAME_REFUSAL["error"], str(raised.exception))
+        self.assertEqual(self._registrations(), 1)
+        self.assertFalse(os.path.exists(self.control.requests_since(0)[0]["notify_endpoint"]))
 
     def test_retries_are_bounded_by_the_startup_retry_count(self) -> None:
         self.control.registration_refusals.extend(["registration_gate_busy"] * 10)

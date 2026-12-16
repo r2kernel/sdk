@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(r2kernel_cpp VERSION 1.0.1 LANGUAGES CXX)
+project(r2kernel_cpp VERSION 1.0.2 LANGUAGES CXX)
 
 include(CTest)
 
 set(
     R2KERNEL_CPP_RELEASE_VERSION
-    "1.0.1"
+    "1.0.2"
     CACHE STRING
     "Full R2Kernel C++ SDK release version, including prerelease suffixes."
 )
@@ -237,7 +237,7 @@ if(BUILD_TESTING)
     if(UNIX)
         find_package(Threads REQUIRED)
         add_executable(r2kernel_cpp_control_result_test tests/control_result_test.cpp src/core/control_requests.cpp src/core/control_registration.cpp
-            src/core/control_shm_peer_reset.cpp)
+            src/core/control_shm_peer_reset.cpp src/core/json_value.cpp)
         target_compile_features(r2kernel_cpp_control_result_test PRIVATE cxx_std_17)
         target_compile_options(r2kernel_cpp_control_result_test PRIVATE -UNDEBUG)
         target_include_directories(r2kernel_cpp_control_result_test PRIVATE include "${R2KERNEL_RUST_CORE_INCLUDE_DIR}" ${R2KERNEL_YAML_CPP_INCLUDE_DIR})
@@ -253,7 +253,7 @@ if(BUILD_TESTING)
         foreach(_control_test IN LISTS _control_tests)
             # Tests that include client.cpp also need its cold companion units.
             add_executable(r2kernel_cpp_${_control_test}_test tests/${_control_test}_test.cpp src/core/control_requests.cpp
-                src/core/control_registration.cpp src/core/control_shm_peer_reset.cpp)
+                src/core/control_registration.cpp src/core/control_shm_peer_reset.cpp src/core/json_value.cpp)
             target_compile_features(r2kernel_cpp_${_control_test}_test PRIVATE cxx_std_17)
             target_compile_options(r2kernel_cpp_${_control_test}_test PRIVATE -UNDEBUG)
             target_include_directories(r2kernel_cpp_${_control_test}_test PRIVATE include "${R2KERNEL_RUST_CORE_INCLUDE_DIR}" ${R2KERNEL_YAML_CPP_INCLUDE_DIR})

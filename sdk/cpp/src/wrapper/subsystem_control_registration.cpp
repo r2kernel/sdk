@@ -16,6 +16,7 @@
 // status is logged at error level and the next heartbeat registers again.
 #include "r2kernel/core/client.hpp"
 #include "r2kernel/wrapper/subsystem.hpp"
+#include "../core/control_registration.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -73,18 +74,17 @@ void Subsystem::send_lifecycle_status() {
     }
 }
 
-// Whether the lifecycle status is left to the next heartbeat (logged): when a
-// heartbeat holds the publication lock (it may be registering with Control
-// again), or the native client's registration is lost and waits for the
-// heartbeat that restores it. That heartbeat carries the new state.
+// A heartbeat holding the publication lock defers a lifecycle status.
+// A lost registration may require a restart before status can be sent.
 bool Subsystem::lifecycle_status_deferred(bool publication_locked, const std::string& state) {
-    const char* reason = "a heartbeat or a registration with Control is in progress";
     if (publication_locked) {
         const auto* native = dynamic_cast<const r2kernel::core::R2KernelClient*>(core_client_.get());
         if (native == nullptr || !native->registration_lost()) return false;
-        reason = "the registration with Control is being restored";
+        logger_.info(kHeartbeatTag, "Lifecycle status " + state + " is deferred until registration with Control is restored");
+    } else {
+        logger_.info(kHeartbeatTag, "Lifecycle status " + state + " is left to the next heartbeat: "
+            "a heartbeat or a registration with Control is in progress");
     }
-    logger_.info(kHeartbeatTag, "Lifecycle status " + state + " is left to the next heartbeat: " + reason);
     return true;
 }
 
@@ -117,6 +117,8 @@ std::optional<std::string> Subsystem::register_with_control_again(r2kernel::core
                 [this](ControlRequest request) { return dispatch_control_request(std::move(request)); })) {
             return std::string("Control did not accept the Control handler registration");
         }
+    } catch (const r2kernel::core::detail::PermanentRegistrationError&) {
+        throw;  // The keeper suspends re-registration until restart.
     } catch (const std::exception& error) {
         return std::string(error.what());
     }

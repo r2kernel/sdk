@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -65,18 +66,25 @@ const std::string kControlSettings =
     "\"control_shared_buffer_slot_size\":16777216,\"control_shm_max_channels\":128,"
     "\"control_shm_max_owned_bytes\":67108864,\"control_shm_max_mapped_bytes\":67108864}";
 
+const std::string kReservedNameRefusal =
+    R"({"status":"error","error_code":"reserved_name","retryable":false,"error":"name unavailable"})";
+const std::string kRefusalWithDetails =
+    R"({"status":"error","details":{"res":"ok","topic_buffer_pool_name":"ignored",)"
+    R"("topic_buffer_pool_slot_size":4096,"topic_buffer_pool_slot_count":8},)"
+    R"("error_code":"reserved_name","retryable":false,"error":"name unavailable"})";
+
 class RestartableControl {
 public:
-    // The first registrations are refused with `refusals` (a Control reply reason each).
     explicit RestartableControl(std::string pool, std::vector<std::string> refusals = {})
-        : path_(r2kernel_test::unique_temp_path("rereg").string() + ".sock"), pool_(std::move(pool)),
-          refusals_(std::move(refusals)) {
+        : path_(r2kernel_test::unique_temp_path("rereg").string() + ".sock"), pool_(std::move(pool)) {
         ::setenv("R2KERNEL_CONTROL_SOCKET", path_.c_str(), 1);
-        start();
+        start(std::move(refusals));
     }
     ~RestartableControl() { stop(); }
 
-    void start() {
+    // The first registrations get these exact Control replies.
+    void start(std::vector<std::string> refusals = {}) {
+        refusals_ = std::move(refusals);
         fd_ = ::socket(AF_UNIX, SOCK_STREAM, 0);
         sockaddr_un address {};
         address.sun_family = AF_UNIX;
@@ -115,10 +123,9 @@ private:
     std::string reply(const std::string& request) {
         const auto cmd = command(request);
         if (cmd == "register_subsystem" && !refusals_.empty()) {
-            const auto reason = refusals_.front();
+            const auto refusal = refusals_.front();
             refusals_.erase(refusals_.begin());
-            return "{\"status\":\"error\",\"error\":\"subsystem registration refused (" + reason
-                + ")\",\"reason\":\"" + reason + "\"}";
+            return refusal;
         }
         if (cmd == "register_subsystem") {
             registered_.insert(field(request, "subsystem"));
@@ -310,7 +317,7 @@ void lifecycle_status_does_not_wait_for_a_registration_in_progress() {
     const auto stopping = Clock::now();
     require(!fixture.subsystem->stop(), "on_stop declines");
     require(elapsed_since(stopping) < kQuickLifecycleChange, "stop() waited for the lost registration");
-    require(fixture.logs.count("INFO", "the registration with Control is being restored") >= 1,
+    require(fixture.logs.count("INFO", "deferred until registration with Control is restored") >= 1,
         "a status left to the restored registration is logged");
     const auto restored = control.requests().size();
     control.start();
@@ -545,15 +552,100 @@ void publisher_continues_its_generation_when_control_keeps_the_slots() {
 }
 }  // namespace
 
-// The first registration retries Control's refusals, which
-// include the two that ask for a retry, within R2KERNEL_STARTUP_RETRY_COUNT
-// attempts (existing behavior, kept).
+// Admission limits, legacy reasons and missing or non-boolean retry flags
+// must not terminate registration, even when the error text is identical.
 void first_registration_retries_a_refusal_that_asks_for_a_retry() {
-    ControlledSubsystem fixture("first-retry", {"registration_gate_busy", "registration_cleanup_pending"}, 3);
+    ControlledSubsystem fixture("first-retry", {
+        R"({"status":"error","retryable":true,"error_code":"per_uid_connection_limit"})",
+        R"({"status":"error","reason":"registration_gate_busy","error":"gate busy"})",
+        R"({"status":"error","reason":"registration_cleanup_pending","error":"cleanup pending"})",
+        R"({"status":"error","error_code":"reserved_name","error":"name unavailable"})",
+        R"({"status":"error","retryable":"false","error":"name unavailable"})",
+        R"({"status":"error","details":{"retryable":false},"error":"name unavailable"})",
+    }, 7);
     std::size_t registrations = 0;
     for (const auto& request : fixture.control->requests())
         if (command(request) == "register_subsystem") ++registrations;
-    require(registrations == 3, "expected 3 registration attempts, got " + std::to_string(registrations));
+    require(registrations == 7, "expected 7 registration requests, got " + std::to_string(registrations));
+}
+
+void check_failed_construction(const std::string& reply, const std::string& expected_error) {
+    ::setenv("R2KERNEL_STARTUP_RETRY_COUNT", "3", 1);
+#if defined(__linux__)
+    const auto fd_count = [] {
+        return std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator());
+    };
+    const auto before = fd_count();
+#endif
+    std::vector<std::string> requests;
+    std::string error;
+    {
+        r2kernel_test::FakeControl control;
+        control.respond([&](const std::string&) { return reply; });
+        r2kernel::core::ClientOptions options;
+        options.subsystem_name = "qa.cpp.failed-registration";
+        try {
+            r2kernel::core::R2KernelClient client(options);
+        } catch (const std::runtime_error& ex) {
+            error = ex.what();
+        }
+        requests = control.requests();
+    }
+    require(requests.size() == 1 && command(requests.front()) == "register_subsystem",
+        "expected just one registration request, got " + std::to_string(requests.size()));
+    require(error.find(expected_error) != std::string::npos, "unexpected construction error: " + error);
+    const auto endpoint = field(requests.front(), "notify_endpoint");
+    require(!endpoint.empty() && !fs::exists(endpoint), "notification socket path leaked");
+#if defined(__linux__)
+    require(fd_count() == before, "file descriptor leaked during client construction");
+#endif
+}
+
+void first_registration_stops_on_a_permanent_refusal_and_releases_the_listener() {
+    check_failed_construction(kReservedNameRefusal, "reserved_name: name unavailable");
+    check_failed_construction(kRefusalWithDetails, "reserved_name: name unavailable");
+    check_failed_construction(
+        R"({"status":"error","details":{"retryable":true},"retryable":false,"reason":"registration_gate_busy","error":"disabled"})",
+        "disabled");
+}
+
+void event_client_creation_failure_releases_the_pool_and_listener() {
+    const std::string pool = "/r2k-cpp-partial-" + std::to_string(::getpid());
+    R2KernelShmHandle* shm = nullptr;
+    require(r2kernel_shm_create(pool.c_str(), 4096, 8, &shm) == 0, "shared-memory pool");
+    struct Cleanup {
+        R2KernelShmHandle* shm;
+        std::string pool;
+        ~Cleanup() {
+            ::unsetenv("R2KERNEL_EVENT_CLIENT_QUEUE_MAX_MESSAGES");
+            r2kernel_shm_close(shm);
+            r2kernel_shm_unlink(pool.c_str());
+        }
+    } cleanup {shm, pool};
+    // Invalid queue configuration fails only after the first pool handle opened.
+    ::setenv("R2KERNEL_EVENT_CLIENT_QUEUE_MAX_MESSAGES", "0", 1);
+    check_failed_construction("{\"res\":\"ok\",\"ok\":true,\"topic_buffer_pool_name\":\"" + pool + "\","
+        "\"topic_buffer_pool_slot_size\":4096,\"topic_buffer_pool_slot_count\":8," + kControlSettings,
+        "Failed to create Rust event client");
+}
+
+void heartbeat_stops_on_a_permanent_registration_refusal() {
+    ControlledSubsystem fixture("permanent");
+    auto& control = *fixture.control;
+    control.stop();
+    const auto mark = control.requests().size();
+    control.start({kRefusalWithDetails});
+    require(wait_until([&] { return fixture.logs.count("ERROR", "reserved_name: name unavailable") == 1; },
+        std::chrono::seconds(4)), "the permanent refusal was not logged");
+    // A second request would succeed on this Control. Observe another full heartbeat.
+    std::this_thread::sleep_for(r2kernel::core::detail::kHeartbeatPeriod + std::chrono::milliseconds(250));
+    std::size_t registrations = 0;
+    for (const auto& request : fixture.requests_since(mark)) {
+        if (command(request) == "register_subsystem") ++registrations;
+    }
+    require(registrations == 1, "heartbeat retried a permanent refusal");
+    require(fixture.logs.count("ERROR", "reserved_name: name unavailable") == 1
+            && fixture.logs.count("ERROR", "until restart") == 1, "expected one terminal registration error");
 }
 
 int main() {
@@ -569,6 +661,12 @@ int main() {
             refused_lifecycle_status_is_logged_and_left_to_the_heartbeat},
         {"first_registration_retries_a_refusal_that_asks_for_a_retry",
             first_registration_retries_a_refusal_that_asks_for_a_retry},
+        {"first_registration_stops_on_a_permanent_refusal_and_releases_the_listener",
+            first_registration_stops_on_a_permanent_refusal_and_releases_the_listener},
+        {"event_client_creation_failure_releases_the_pool_and_listener",
+            event_client_creation_failure_releases_the_pool_and_listener},
+        {"heartbeat_stops_on_a_permanent_registration_refusal",
+            heartbeat_stops_on_a_permanent_registration_refusal},
     };
     int failed = 0;
     for (const auto& [name, check] : checks) {

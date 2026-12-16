@@ -5,8 +5,9 @@
 // Control's Unix listener refuses a connection over its connection or request-byte
 // limits with this reply (status "error", "retryable": true) and closes it unread.
 bool is_retryable_admission_refusal(const std::string& response) {
-    return json_string_field(response, "status").value_or("") == "error" &&
-           json_bool_field(response, "retryable").value_or(false);
+    if (json_string_field(response, "status").value_or("") != "error") return false;
+    const auto refusal = detail::explicit_control_refusal(response);
+    return refusal && refusal->retryable;
 }
 
 #if !defined(_WIN32)

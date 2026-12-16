@@ -9,6 +9,7 @@ namespace r2kernel::core::detail {
 
 inline constexpr std::string_view kManagedSourceTopicPrefix = "__r2kernel_source_v1__:";
 inline constexpr std::string_view kReservedManagedSourcePrefix = "__r2kernel_source_";
+inline constexpr std::string_view kControlBackendSource = "r2kernel-control-local";
 
 inline bool valid_utf8_without_nul(std::string_view value) {
     std::size_t index = 0;
@@ -53,10 +54,42 @@ inline void validate_managed_source_field(std::string_view value, const char* na
     }
 }
 
+// Rust str::trim uses Unicode White_Space. Compare complete UTF-8 sequences
+// in the validated name without changing the bytes sent on the wire.
+inline std::string_view skip_source_whitespace(std::string_view name) {
+    constexpr std::string_view non_ascii[] = {
+        "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006",
+        "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000",
+    };
+    while (!name.empty()) {
+        const auto first = name.find_first_not_of(" \t\r\n\f\v");
+        if (first == std::string_view::npos) return {};
+        name.remove_prefix(first);
+        if (static_cast<unsigned char>(name.front()) < 0x80) break;
+        const auto before = name.size();
+        for (const auto space : non_ascii) {
+            if (name.substr(0, space.size()) == space) {
+                name.remove_prefix(space.size());
+                break;
+            }
+        }
+        if (name.size() == before) break;
+    }
+    return name;
+}
+
+inline bool is_reserved_source_name(std::string_view name) {
+    name = skip_source_whitespace(name);
+    if (name.rfind("__r2kernel_authority_", 0) == 0 || name.rfind("__r2kernel_host_", 0) == 0) return true;
+    if (name.rfind(kControlBackendSource, 0) != 0) return false;
+    const auto suffix = name.substr(kControlBackendSource.size());
+    return suffix.rfind("-", 0) == 0 || skip_source_whitespace(suffix).empty();
+}
+
 inline std::string encode_source_topic(std::string_view source_name, std::string_view topic) {
-    if (source_name.rfind("__r2kernel_authority_", 0) == 0 || source_name.rfind("__r2kernel_host_", 0) == 0)
-        throw std::invalid_argument("source name uses the reserved authenticated-source prefix");
     validate_managed_source_field(source_name, "source name", 128);
+    if (is_reserved_source_name(source_name))
+        throw std::invalid_argument("reserved_name: Control source identity is reserved for the backend");
     validate_managed_source_field(topic, "topic", 1024);
     if (topic.size() >= kReservedManagedSourcePrefix.size() &&
         topic.compare(0, kReservedManagedSourcePrefix.size(), kReservedManagedSourcePrefix) == 0) {

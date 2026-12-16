@@ -20,8 +20,10 @@ R2KERNEL_SDK_COLD std::string R2KernelClient::Impl::reregister_subsystem() {
     if (down_reported.load()) {
         throw std::runtime_error("the subsystem already reported itself down; it does not register again");
     }
-    const std::string response = exchange_control_json(detail::registration_request(options, notify_endpoint),
+    const std::string response = exchange_control_json(detail::registration_request(options, runtime.notify_endpoint),
         options.control_host, options.control_udp_port, startup_request_timeout_ms);
+    if (const auto refusal = detail::explicit_control_refusal(response); refusal && !refusal->retryable)
+        throw detail::PermanentRegistrationError(refusal->message);
     if (json_string_field(response, kResult).value_or("") != kOk) {
         throw std::runtime_error("Control refused the registration: " + json_string_field(response, "error").value_or(response));
     }

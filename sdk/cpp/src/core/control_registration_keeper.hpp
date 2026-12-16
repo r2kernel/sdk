@@ -15,7 +15,9 @@
 // doubling up to kRegistrationRetryMax, and runs in the first heartbeat after
 // that time (a heartbeat follows kHeartbeatPeriod after the previous one
 // finished; kRegistrationStartBound = due time plus that period). Every failed
-// attempt is logged; the subsystem keeps trying while it runs.
+// attempt is logged. An explicit permanent refusal ends retries until restart.
+
+#include "control_registration.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -45,6 +47,7 @@ public:
     bool registration_lost() const noexcept { return lost_since_.has_value(); }
 
     void heartbeat(const Step& send_status, const Step& register_again, const Log& log) {
+        if (permanently_refused_) return;
         const auto now = clock_();
         if (!lost_since_) {
             const auto failure = send_status();
@@ -57,7 +60,15 @@ public:
             return;
         }
         ++attempts_;
-        const auto failure = register_again();
+        std::optional<std::string> failure;
+        try {
+            failure = register_again();
+        } catch (const PermanentRegistrationError& error) {
+            permanently_refused_ = true;
+            log(true, std::string("Control refused the registration (") + error.what()
+                + "). Re-registration stopped until restart.");
+            return;
+        }
         const auto finished = clock_();
         const auto elapsed = seconds_text(finished - *lost_since_);
         if (!failure) {
@@ -82,6 +93,7 @@ private:
     }
 
     Clock clock_;
+    bool permanently_refused_ = false;
     std::optional<std::chrono::steady_clock::time_point> lost_since_;
     unsigned attempts_ = 0;
     std::chrono::milliseconds retry_ = kRegistrationRetryInitial;

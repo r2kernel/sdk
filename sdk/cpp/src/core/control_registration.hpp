@@ -9,12 +9,27 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
 namespace r2kernel::core::detail {
 
 class ControlRegistrationKeeper;
+
+// A permanent registration refusal must reach the heartbeat keeper without
+// being flattened into an ordinary, retryable failure description.
+class PermanentRegistrationError final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Only a top-level boolean on a Control error specifies a retry policy.
+struct ControlRefusal {
+    bool retryable;
+    std::string message;
+};
+std::optional<ControlRefusal> explicit_control_refusal(const std::string& response);
 
 // register_subsystem request: this client's subsystem, session, PID, resource
 // lease (R2KERNEL_RESOURCE_LEASE_ID) and notify endpoint.

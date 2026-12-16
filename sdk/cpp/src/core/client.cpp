@@ -228,8 +228,8 @@ struct R2KernelClient::Impl {
         if (options.socket_timeout_ms <= 0) {
             options.socket_timeout_ms = 200;
         }
-        notify_endpoint = make_notify_endpoint();
-        notify_socket = create_unix_listener(notify_endpoint);
+        runtime.notify_endpoint = make_notify_endpoint();
+        runtime.notify_socket = create_unix_listener(runtime.notify_endpoint);
         register_subsystem();
         open_runtime_handles();
     }
@@ -245,20 +245,6 @@ struct R2KernelClient::Impl {
         inform_subsystem_down();
         clear_publish_locks();
         control_ready.clear();
-        if (event_client != nullptr) {
-            r2kernel_event_client_close(event_client);
-            event_client = nullptr;
-        }
-        if (shm_handle != nullptr) {
-            r2kernel_shm_close(shm_handle);
-            shm_handle = nullptr;
-        }
-        close_socket(notify_socket);
-        notify_socket = kInvalidSocket;
-        if (!notify_endpoint.empty()) {
-            (void)::unlink(notify_endpoint.c_str());
-            notify_endpoint.clear();
-        }
     }
 
 #include "client_impl_events.hpp"
@@ -406,10 +392,26 @@ struct R2KernelClient::Impl {
 #include "client_impl_runtime_registration.hpp"
 
     ClientOptions options;
-    SocketHandle notify_socket = kInvalidSocket;
-    std::string notify_endpoint;
-    R2KernelShmHandle* shm_handle = nullptr;
-    R2KernelEventClient* event_client = nullptr;
+    // This member also unwinds when registration or opening a later handle
+    // fails before the Impl constructor returns.
+    struct RuntimeHandles {
+        SocketHandle notify_socket = kInvalidSocket;
+        std::string notify_endpoint;
+        R2KernelShmHandle* shm_handle = nullptr;
+        R2KernelEventClient* event_client = nullptr;
+
+        RuntimeHandles() = default;
+        RuntimeHandles(const RuntimeHandles&) = delete;
+        RuntimeHandles& operator=(const RuntimeHandles&) = delete;
+        ~RuntimeHandles() {
+            if (event_client) r2kernel_event_client_close(event_client);
+            if (shm_handle) r2kernel_shm_close(shm_handle);
+            if (notify_socket != kInvalidSocket) {
+                close_socket(notify_socket);
+                (void)::unlink(notify_endpoint.c_str());
+            }
+        }
+    } runtime;
     std::string shm_name;
     std::size_t slot_size = 0;
     std::size_t slot_count = 0;

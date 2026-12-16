@@ -16,8 +16,22 @@ int main() {
         return 2;
     }
 
+    if (encode_source_topic("r2kernel-control-locality", "topic").empty()) return 4;
+    // Unicode White_Space is ignored only for the reserved-name check.
+    if (encode_source_topic("\u00a0a\u3000", "topic") != "__r2kernel_source_v1__:c2a061e38080:topic") return 5;
+    if (encode_source_topic("\x1c" "r2kernel-control-local", "topic").empty()) return 6;
+    if (encode_source_topic("r2kernel-control-local\x1c", "topic").empty()) return 7;
     const std::vector<std::pair<std::string, std::string>> invalid = {
         {"", "topic"},
+        {"r2kernel-control-local", "topic"},
+        {"r2kernel-control-local-", "topic"},
+        {"r2kernel-control-local-worker", "topic"},
+        {" r2kernel-control-local ", "topic"},
+        {"\u00a0r2kernel-control-local\u3000", "topic"},
+        {"\u3000r2kernel-control-local-worker", "topic"},
+        {"\u0085\u1680__r2kernel_authority_v1__:fake", "topic"},
+        {"\u2007\u202f__r2kernel_host_v1__:fake", "topic"},
+        {"r2kernel-control-local\u2000\u200a\u2028\u2029\u205f", "topic"},
         {"__r2kernel_authority_v1__:fake", "topic"},
         {"__r2kernel_host_v1__:fake", "topic"},
         {std::string(129, 's'), "topic"},

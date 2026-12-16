@@ -269,7 +269,7 @@
             + (slot.generation % std::max<std::size_t>(slot.queue_depth, 1))
             * std::max<std::size_t>(slot.entry_slot_count, 1);
         const int publish_rc = r2kernel_shm_publish(
-            shm_handle, target_slot, payload.empty() ? nullptr : payload.data(), payload.size(),
+            runtime.shm_handle, target_slot, payload.empty() ? nullptr : payload.data(), payload.size(),
             slot.generation, observed_at_sync_ns, published_at_sync_ns);
         if (publish_rc != 0) {
             return false;

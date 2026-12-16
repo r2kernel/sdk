@@ -18,7 +18,9 @@ from r2kernel.core import _control_registration as registration
 from r2kernel.core._control_registration import ControlRegistrationKeeper, status_refusal
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
 
-from fake_control_support import MISSING_REGISTRATION, SLOT_COUNT, SLOT_SIZE, FakeControl, RecordingLogger
+from fake_control_support import (
+    MISSING_REGISTRATION, RESERVED_NAME_REFUSAL, SLOT_COUNT, SLOT_SIZE, FakeControl, RecordingLogger,
+)
 
 
 class KeeperBackoffTests(unittest.TestCase):
@@ -102,6 +104,55 @@ class FakeControlCase(unittest.TestCase):
 
 
 class ControlRestartTests(FakeControlCase):
+    def _restart_with_refusals(self, *replies: dict) -> int:
+        self.runtime.start_heartbeat(state_getter=lambda: "Running")
+        self.runtime.stop_heartbeat()
+        self.now = 0.0
+        self.runtime._registration_keeper = ControlRegistrationKeeper(logger=self.logger, clock=lambda: self.now)
+        self.control.stop()
+        self.control.registration_refusals.extend(replies)
+        mark = self.control.request_count()
+        self.control.start()
+        return mark
+
+    def test_explicit_permanent_refusal_stops_recovery_until_restart(self) -> None:
+        mark = self._restart_with_refusals(RESERVED_NAME_REFUSAL)
+        self.runtime.send_heartbeat_once()
+        for _ in range(3):
+            self.now += registration.REREGISTRATION_START_BOUND_S
+            self.runtime.send_heartbeat_once()
+            self.runtime.send_lifecycle_status()
+        self.assertEqual([r["cmd"] for r in self.control.requests_since(mark)],
+                         ["update_subsystem_status", "register_subsystem"])
+        self.assertTrue(self.runtime._registration_keeper.registration_lost)
+        refusals = [m for m in self.logger.messages("error") if "reserved_name" in m]
+        self.assertEqual(len(refusals), 1, self.logger.records)
+        self.assertIn(RESERVED_NAME_REFUSAL["error"], refusals[0])
+        self.assertIn("restart", refusals[0])
+        self.assertFalse(any("next attempt" in m for m in self.logger.messages("error")))
+        self.assertFalse(any("being restored" in m for m in self.logger.messages("info")))
+
+    def test_new_runtime_can_register_after_permanent_refusal(self) -> None:
+        self._restart_with_refusals(RESERVED_NAME_REFUSAL)
+        self.runtime.send_heartbeat_once()
+        self.assertTrue(self.runtime._registration_keeper.registration_refused)
+        self.runtime._client.stop()
+        self.runtime = SubsystemRuntime(subsystem_name="qa.rereg", logger=self.logger, owner=object())
+        self.assertIn("qa.rereg", self.control.registrations)
+        self.assertFalse(self.runtime._registration_keeper.registration_lost)
+
+    def test_same_error_without_explicit_false_still_recovers(self) -> None:
+        legacy = dict(RESERVED_NAME_REFUSAL)
+        del legacy["retryable"]
+        self._restart_with_refusals(legacy, dict(legacy, retryable=0))
+        for _ in range(2):
+            self.runtime.send_heartbeat_once()
+            self.assertTrue(self.runtime._registration_keeper.registration_lost)
+            self.now += registration.REREGISTRATION_START_BOUND_S
+        self.runtime.send_heartbeat_once()
+        self.assertFalse(self.runtime._registration_keeper.registration_lost)
+        self.assertIn("qa.rereg", self.control.registrations)
+
     def test_subsystem_registers_again_with_its_identity_and_endpoints_after_control_restart(self) -> None:
         client = self.runtime._client
         self.assertTrue(client.request_publish_slots("qa.rereg", "qa.pub", 64))

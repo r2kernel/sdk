@@ -5,6 +5,7 @@
 #include "control_registration.hpp"
 #include "control_registration_keeper.hpp"
 #include "json_text.hpp"
+#include "json_value.hpp"
 
 #include <cstdlib>
 
@@ -14,6 +15,20 @@
 #endif
 
 namespace r2kernel::core::detail {
+
+std::optional<ControlRefusal> explicit_control_refusal(const std::string& response) {
+    r2kernel::sdk_detail::JsonValue reply;
+    try {
+        reply = r2kernel::sdk_detail::parse_json(response);
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+    const auto* retryable = reply.find("retryable");
+    if (!reply.member_equals("status", "error") || !retryable || !retryable->is_bool()) return std::nullopt;
+    const auto code = reply.string_member("error_code").value_or("");
+    const auto error = reply.string_member("error").value_or("Control refused the request");
+    return ControlRefusal {retryable->as_bool(), code.empty() ? error : code + ": " + error};
+}
 
 std::string registration_request(const ClientOptions& options, const std::string& notify_endpoint) {
     using r2kernel::sdk_detail::json_escape;

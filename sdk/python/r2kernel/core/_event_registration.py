@@ -9,6 +9,7 @@ from typing import Any
 
 from .topic_buffer import PAYLOAD_OFFSET, TopicBufferPool
 from . import _keywords as KW
+from ._control_registration import PermanentRegistrationRefusal
 from .constants import LOG_ID_SHM
 from .control_client import exchange_control_request
 from .lock_backend import LockHandle
@@ -49,11 +50,15 @@ def _entry_slot_count(slot_size: int, size: int) -> int:
 REGISTRATION_RETRY_REASONS = frozenset({"registration_gate_busy", "registration_cleanup_pending"})
 
 
+def _permanent_registration_refusal(response: dict) -> bool:
+    return response.get("status") == "error" and response.get("retryable") is False
+
+
 def registration_retry_reason(response: dict | None) -> str | None:
     """The reason of a registration refusal that asks for a retry, else None."""
     if isinstance(response, dict) and response.get(KW.RESULT) != KW.OK:
         reason = response.get("reason")
-        if reason in REGISTRATION_RETRY_REASONS:
+        if not _permanent_registration_refusal(response) and reason in REGISTRATION_RETRY_REASONS:
             return str(reason)
     return None
 
@@ -121,8 +126,8 @@ class _EventRegistrationMixin:
 
         A transport failure, or a refusal with which Control asks for a retry
         (``REGISTRATION_RETRY_REASONS``), is tried again: at most ``R2KERNEL_STARTUP_RETRY_COUNT``
-        attempts in total, ``R2KERNEL_STARTUP_RETRY_DELAY_MS`` apart. Any other refusal is returned
-        at once.
+        attempts in total, ``R2KERNEL_STARTUP_RETRY_DELAY_MS`` apart. An explicit non-retryable
+        error takes precedence over these reasons and is returned at once.
         """
         payload = self._registration_payload()
         attempts = self._startup_retry_count
@@ -152,11 +157,19 @@ class _EventRegistrationMixin:
             self._logger.error(LOG_ID_SHM, f'"{KW.REGISTER_SUBSYSTEM}" failed via control: {exc}')
             return None
 
+    def _raise_if_permanent_refusal(self, response: dict | None) -> None:
+        if isinstance(response, dict) and _permanent_registration_refusal(response):
+            code = response.get("error_code") or "non-retryable"
+            detail = response.get("error") or "registration refused"
+            raise PermanentRegistrationRefusal(
+                f'Control refused registration of "{self._subsystem_name}" ({code}): {detail}'
+            )
+
     def reregister_subsystem(self) -> dict[str, Any]:
         """Register this client again, once, with the same session, PID, lease and notify endpoint.
 
         Raises on any refusal or transport failure. Used after Control lost the registration (for
-        example after a Control restart); the caller retries with backoff.
+        example after a Control restart); the caller retries transient failures with backoff.
         """
         if self._down_sent:
             raise RuntimeError("the subsystem already reported itself down; it does not register again")
@@ -164,6 +177,7 @@ class _EventRegistrationMixin:
             self._registration_payload(), timeout_s=self._startup_request_timeout_s, retries=1,
         )
         if not isinstance(response, dict) or response.get(KW.RESULT) != KW.OK:
+            self._raise_if_permanent_refusal(response)
             detail = (response or {}).get("error") if isinstance(response, dict) else None
             raise RuntimeError(f"Control refused the registration: {detail or response!r}")
         self._accept_registration_response(response)
@@ -406,9 +420,11 @@ class _EventRegistrationMixin:
             return
 
         result = self.register_subsystem()
-        if not result:
-            raise RuntimeError("Failed to register subsystem with control backend over Unix socket")
-        if result.get(KW.RESULT) != KW.OK:
+        if not isinstance(result, dict) or result.get(KW.RESULT) != KW.OK:
+            self._close_notify_endpoint()
+            if not isinstance(result, dict) or not result:
+                raise RuntimeError("Failed to register subsystem with control backend over Unix socket")
+            self._raise_if_permanent_refusal(result)
             detail = result.get("error") or result.get("message") or repr(result)
             raise RuntimeError(
                 f'Failed to register subsystem "{self._subsystem_name}" with control: {detail}'

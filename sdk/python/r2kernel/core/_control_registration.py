@@ -11,8 +11,8 @@ Attempts repeat with a bounded backoff: the first attempt runs at the heartbeat 
 failed attempt the next one is due RETRY_INITIAL_S later, doubling up to RETRY_MAX_S, and runs in the first
 heartbeat after that time. A heartbeat follows HEARTBEAT_PERIOD_S after the previous one finished, and while the
 registration is lost a heartbeat that is not due does no I/O, so an attempt starts at most
-REREGISTRATION_START_BOUND_S after the previous attempt failed. Every failed attempt is logged with its reason;
-the subsystem keeps trying while it runs.
+REREGISTRATION_START_BOUND_S after the previous attempt failed. Every failed attempt is logged with its reason.
+An explicitly non-retryable registration error stops recovery until the subsystem restarts.
 """
 from __future__ import annotations
 
@@ -25,6 +25,10 @@ RETRY_MAX_S = 4.0
 REREGISTRATION_START_BOUND_S = RETRY_MAX_S + HEARTBEAT_PERIOD_S
 
 LOG_ID = "Heartbeat"
+
+
+class PermanentRegistrationRefusal(RuntimeError):
+    """Control explicitly marked the subsystem registration error as non-retryable."""
 
 
 def status_refusal(response: Any) -> str | None:
@@ -43,6 +47,7 @@ class ControlRegistrationKeeper:
         self._logger = logger
         self._clock = clock
         self._lost_since: float | None = None
+        self._registration_refused = False
         self._attempts = 0
         self._retry_s = RETRY_INITIAL_S
         self._next_attempt_at = 0.0
@@ -51,8 +56,14 @@ class ControlRegistrationKeeper:
     def registration_lost(self) -> bool:
         return self._lost_since is not None
 
+    @property
+    def registration_refused(self) -> bool:
+        return self._registration_refused
+
     def heartbeat(self, send_status: Callable[[], str | None], reregister: Callable[[], str | None]) -> None:
-        """One heartbeat. Each callable returns None on success or the failure reason."""
+        """Each callback returns None or a failure reason. A permanent registration refusal ends retries."""
+        if self._registration_refused:
+            return
         now = self._clock()
         if self._lost_since is None:
             failure = send_status()
@@ -65,7 +76,15 @@ class ControlRegistrationKeeper:
         elif now < self._next_attempt_at:
             return
         self._attempts += 1
-        failure = reregister()
+        try:
+            failure = reregister()
+        except PermanentRegistrationRefusal as exc:
+            self._registration_refused = True
+            self._logger.error(
+                LOG_ID,
+                f"{exc}. Automatic registration stopped. Correct the configuration and restart the subsystem.",
+            )
+            return
         finished = self._clock()
         elapsed = finished - self._lost_since
         if failure is None:

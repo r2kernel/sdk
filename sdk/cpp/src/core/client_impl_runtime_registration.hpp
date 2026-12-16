@@ -8,7 +8,7 @@
             "\"session_id\":\"" + json_escape(options.session_id) + "\","
             "\"pid\":" + std::to_string(current_pid()) + ","
             "\"lease_id\":\"" + json_escape(env_string_value("R2KERNEL_RESOURCE_LEASE_ID").value_or("")) + "\","
-            "\"notify_endpoint\":\"" + json_escape(notify_endpoint) + "\""
+            "\"notify_endpoint\":\"" + json_escape(runtime.notify_endpoint) + "\""
         );
         std::string last_error;
         for (int attempt = 1; attempt <= startup_retry_count; ++attempt) {
@@ -19,6 +19,10 @@
                     options.control_udp_port,
                     startup_request_timeout_ms
                 );
+                if (const auto refusal = detail::explicit_control_refusal(response); refusal && !refusal->retryable) {
+                    last_error = refusal->message;
+                    break;
+                }
                 apply_startup_barrier_config(response);
 
                 const auto result = json_string_field(response, kResult);
@@ -78,21 +82,22 @@
 
     void open_runtime_handles() {
         event_pool_identity = detail::shm_identity(shm_name);
-        if (r2kernel_shm_open(shm_name.c_str(), slot_size, slot_count, &shm_handle) != 0 || shm_handle == nullptr) {
+        if (r2kernel_shm_open(shm_name.c_str(), slot_size, slot_count, &runtime.shm_handle) != 0 || !runtime.shm_handle) {
             throw std::runtime_error("Failed to open shared-memory pool");
         }
-        if (r2kernel_event_client_create(shm_name.c_str(), slot_size, slot_count, &event_client) != 0 || event_client == nullptr) {
+        if (r2kernel_event_client_create(shm_name.c_str(), slot_size, slot_count, &runtime.event_client) != 0
+            || !runtime.event_client) {
             throw std::runtime_error("Failed to create Rust event client");
         }
     }
 
     void notify_loop() {
         while (!stop_requested.load()) {
-            const int ready = wait_fd_readable(notify_socket, 200);
+            const int ready = wait_fd_readable(runtime.notify_socket, 200);
             if (ready <= 0) {
                 continue;
             }
-            const int client_fd = ::accept(notify_socket, nullptr, nullptr);
+            const int client_fd = ::accept(runtime.notify_socket, nullptr, nullptr);
             if (client_fd < 0) {
                 continue;
             }
@@ -187,7 +192,7 @@
             std::int64_t published_at_sync_ns = 0;
             std::int64_t received_at_sync_ns = 0;
             const int rc = r2kernel_event_client_recv_ex(
-                event_client,
+                runtime.event_client,
                 options.socket_timeout_ms,
                 topic_buf.data(),
                 topic_buf.size(),
@@ -206,7 +211,7 @@
                 if (R2KERNEL_SDK_UNLIKELY(rc == detail::kCoreBufferTooSmall)) {
                     // Cold, out of this translation unit: grows payload_buf in place
                     // and retries once with Core's reported lengths.
-                    detail::receive_oversized_event(event_client, mutex, subscribe_specs, payload_buf,
+                    detail::receive_oversized_event(runtime.event_client, mutex, subscribe_specs, payload_buf,
                         oversized_names, topic_len, publisher_len, payload_len);
                 }
                 continue;
@@ -261,7 +266,7 @@
             ? r2kernel_event_client_subscribe_ex
             : r2kernel_event_client_subscribe_latest_ex;
         const int rc = subscribe(
-            event_client,
+            runtime.event_client,
             topic.c_str(),
             publisher.c_str(),
             slot_index,
@@ -302,9 +307,9 @@
             locks.emplace(subscriber, handle);
             if (subscriber == "stamped_stream_runtime" || subscriber == "__ws_event_bridge__") {
                 const auto slot_it = publish_slots.find(topic);
-                if (slot_it != publish_slots.end() && shm_handle != nullptr) {
+                if (slot_it != publish_slots.end() && runtime.shm_handle != nullptr) {
                     R2KernelShmSlotInfo slot {};
-                    if (r2kernel_shm_read_snapshot(shm_handle, slot_it->second.slot_index, nullptr, &slot, nullptr, 0) == 0 &&
+                    if (r2kernel_shm_read_snapshot(runtime.shm_handle, slot_it->second.slot_index, nullptr, &slot, nullptr, 0) == 0 &&
                         slot.timestamp > 0) {
                         (void)r2kernel_lock_post(handle);
                     }
@@ -337,7 +342,7 @@
                 "\"session_id\":\"" + json_escape(options.session_id) + "\","
                 "\"pid\":" + std::to_string(current_pid()) + ","
                 "\"lease_id\":\"" + json_escape(env_string_value("R2KERNEL_RESOURCE_LEASE_ID").value_or("")) + "\","
-                "\"notify_endpoint\":\"" + json_escape(notify_endpoint) + "\""
+                "\"notify_endpoint\":\"" + json_escape(runtime.notify_endpoint) + "\""
             );
             send_control_json_best_effort(request, options.control_host, options.control_udp_port);
         } catch (...) {

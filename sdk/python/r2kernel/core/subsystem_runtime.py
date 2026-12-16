@@ -17,7 +17,9 @@ from . import _keywords as KW
 from .r2kernel_client import R2KernelClient
 from .constants import DEFAULT_HEARTBEAT_PORT
 from .control_client import exchange_control_request
-from ._control_registration import HEARTBEAT_PERIOD_S, ControlRegistrationKeeper, status_refusal
+from ._control_registration import (
+    HEARTBEAT_PERIOD_S, ControlRegistrationKeeper, PermanentRegistrationRefusal, status_refusal,
+)
 from ._event_registration import EventPoolReplacedError
 from .event_transport_manager import EventTransportManager
 from .request_context import OperationRecord
@@ -251,7 +253,7 @@ class SubsystemRuntime(
 
     def send_heartbeat_once(self) -> None:
         state_getter = self._heartbeat_state_getter
-        if state_getter is None or self._client.down_reported:
+        if state_getter is None or self._client.down_reported or self._registration_keeper.registration_refused:
             return
         try:
             payload = self._heartbeat_status_payload(state_getter)
@@ -284,6 +286,7 @@ class SubsystemRuntime(
         already lost, the update is left to the next heartbeat (which carries
         the new state, and registers again when needed). A refused status is
         logged at error level; the next heartbeat finds and handles the loss.
+        A permanent registration refusal suppresses further updates until restart.
         """
         state_getter = self._heartbeat_state_getter
         if state_getter is None or self._client.down_reported:
@@ -299,6 +302,8 @@ class SubsystemRuntime(
                                                 "a registration with Control is in progress")
             return
         try:
+            if self._registration_keeper.registration_refused:
+                return
             if self._registration_keeper.registration_lost:
                 self._logger.info(LOG_ID_HEARTBEAT, f"Lifecycle status {state} is left to the next heartbeat: "
                                                     "the registration with Control is being restored")
@@ -331,6 +336,8 @@ class SubsystemRuntime(
                 self._logger.error(LOG_ID_HEARTBEAT, str(exc))
             if self._control_dispatch_running and not self._client.ensure_control_server_registered():
                 return "Control did not accept the Control handler registration"
+        except PermanentRegistrationRefusal:
+            raise
         except Exception as exc:
             return f"{type(exc).__name__}: {exc}"
         return None
