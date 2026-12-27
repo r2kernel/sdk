@@ -98,6 +98,11 @@
         control_shm_handler_connection(client_fd, false);
     }
 
+    // Without descriptors, accept fails at once again. Do not spin until some are free.
+    static void pause_after_accept_error() {
+        if (errno != EINTR && errno != ECONNABORTED) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
     void control_local_loop(int listen_fd) {
         using ConnectionWorker = std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>;
         std::vector<ConnectionWorker> workers;
@@ -119,16 +124,22 @@
             }
             const int client_fd = ::accept(listen_fd, nullptr, nullptr);
             if (client_fd < 0) {
+                pause_after_accept_error();
                 continue;
             }
             auto done = std::make_shared<std::atomic<bool>>(false);
-            workers.emplace_back(
-                std::thread([this, client_fd, done]() {
-                    local_control_connection_loop(client_fd);
-                    done->store(true);
-                }),
-                done
-            );
+            try {
+                workers.emplace_back(
+                    std::thread([this, client_fd, done]() {
+                        local_control_connection_loop(client_fd);
+                        done->store(true);
+                    }),
+                    done
+                );
+            } catch (const std::system_error& error) {
+                std::cerr << "Control handler connection refused: " << error.what() << '\n';
+                ::close(client_fd);
+            }
         }
 
         ::close(listen_fd);

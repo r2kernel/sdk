@@ -1,0 +1,10 @@
+kind: r2kernel.subsystem
+version: 1
+subsystem:
+  name: component.conveyor
+  role: component
+platform:
+  catalog: conveyor-catalog.yaml
+provides:
+  platform_executor:
+    contract: component.platform_executor.v1

@@ -36,6 +36,8 @@ bindings:
     to: gateway.device_gateway.digital_io
   component.incinerator.timed_digital_output:
     to: gateway.device_gateway.timed_digital_output
+  component.incinerator.speaker:
+    to: gateway.device_gateway.speaker
   component.perception.radar_source:
     to: gateway.device_gateway.radar_source
   component.localizer.gnss_source:

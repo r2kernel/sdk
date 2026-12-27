@@ -1,0 +1,31 @@
+version: 1
+id: api.acme.gripper.v1
+kind: api_contract
+description: Contract with messages of its own.
+imports:
+  msg.acme.gripper: v1
+messages:
+  Mode:
+    fields:
+    - {name: name, type: string}
+  # Takes the name of the arguments of `grasp`.
+  GraspArgs:
+    fields:
+    - {name: reason, type: string}
+controls:
+- topic: move_to
+  args:
+  - {name: position, type: float32, description: Opening from 0 to 1.}
+  - {name: mode, type: Mode, optional: true}
+  response: msg.acme.gripper/GripperState
+procedures:
+- name: grasp
+  args:
+  - {name: finger, type: msg.acme.gripper/Finger}
+  response: Mode
+operations:
+- name: calibrate.all
+  args:
+  - {name: speed, type: float32, optional: true}
+  feedback: Mode
+  result: GraspArgs2

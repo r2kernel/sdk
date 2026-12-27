@@ -1,0 +1,32 @@
+{
+  "description": "platform_release message pushed to the notify endpoint of a platform executor after an operator's release",
+  "message": {
+    "cmd": "platform_release",
+    "reason": "arm checked",
+    "request_id": "component.wire_fixture-1798205603519173737",
+    "requested_by_uid": 1000,
+    "requested_monotonic_ns": 116247962282644,
+    "revision": 3,
+    "subsystem": "component.wire_fixture",
+    "task_id": "task-1"
+  },
+  "producer": "control backend state/platform_release.rs request_platform_release",
+  "readers": [
+    "python: core/event_client.py _process_notify_message -> platform/executor.py request_release"
+  ],
+  "types": {
+    "cmd": "string",
+    "reason": "string",
+    "request_id": "string",
+    "requested_by_uid": "integer",
+    "requested_monotonic_ns": "integer",
+    "revision": "integer",
+    "subsystem": "string",
+    "task_id": "string"
+  },
+  "volatile": [
+    "request_id",
+    "requested_monotonic_ns"
+  ],
+  "wire": "{\"cmd\":\"platform_release\",\"reason\":\"arm checked\",\"request_id\":\"component.wire_fixture-1798205603519173737\",\"requested_by_uid\":1000,\"requested_monotonic_ns\":116247962282644,\"revision\":3,\"subsystem\":\"component.wire_fixture\",\"task_id\":\"task-1\"}"
+}

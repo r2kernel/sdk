@@ -71,8 +71,24 @@ class NavigationSpatialLookupTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.navigation = object.__new__(self.navigation_subsystem_type)
+        self.navigation._position_tolerance = 0.018
         self.navigation._fresh_pose = Mock(return_value=(2.0, 3.0, math.pi / 2.0))
         self.navigation._run_goal = Mock(return_value={"completed": True})
+
+    def test_radar_retreat_keeps_target_facing_direction(self) -> None:
+        yaw = math.radians(15)
+        self.navigation.lookup_frame_transform = Mock(return_value={
+            "res": "ok", "translation": [0, 0, 0],
+            "rotation_xyzw": [0, 0, math.sin(yaw / 2), math.cos(yaw / 2)],
+        })
+        self.navigation._navigate_to_pose({
+            "frame_id": "cleaner_radar",
+            "target_pose": {
+                "position": {"x": -0.1, "y": 0.0},
+                "orientation": {"z": 0.0, "w": 1.0},
+            },
+        })
+        self.assertTrue(self.navigation._run_goal.call_args.kwargs["reverse"])
 
     def test_radar_goal_looks_up_mount_and_uses_current_localized_pose(self) -> None:
         mount_yaw = math.radians(15.0)
@@ -109,6 +125,7 @@ class NavigationSpatialLookupTests(unittest.TestCase):
         expected_map_x = 2.0 - expected_body_y
         expected_map_y = 3.0 + expected_body_x
         target = self.navigation._run_goal.call_args.args[0]
+        self.assertFalse(self.navigation._run_goal.call_args.kwargs["reverse"])
         self.assertAlmostEqual(target[0], expected_map_x, places=9)
         self.assertAlmostEqual(target[1], expected_map_y, places=9)
         self.assertAlmostEqual(target[2], math.pi / 2.0 + mount_yaw, places=9)

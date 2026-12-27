@@ -138,6 +138,12 @@ public:
         for (const auto& payload : published) out.push_back(wire::decode(payload));
         return out;
     }
+    // The handler started then. terminate() cancels an Operation before that.
+    void wait_for_first_event() {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (events().empty() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     void clear() { std::lock_guard<std::mutex> lock(mutex); published.clear(); }
     EventCallback subscriber(const std::string& topic) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -401,6 +407,8 @@ void provider_publishes_the_python_sequences() {
                 provider.stop_operation_server();
             } else if (ending == "terminate") {
                 wait_approaching();
+            } else {
+                client->wait_for_first_event();
             }
             // terminate() ends a running Operation; otherwise it waits for the
             // finished one and joins its worker.
@@ -454,6 +462,7 @@ void encoded_payload_rules_and_bytes_subscription() {
     provider.initialize();
     require(provider.state() == DeviceState::ready && provider.start_operation_server(), "untyped provider did not start");
     (void)client->handler(control_request("operation.start", std::string("{\"operation\":\"") + kOperation + "\",\"request_id\":\"r\"}"));
+    client->wait_for_first_event();
     provider.terminate();
     const auto events = client->events();
     require(provider.error.find("state_type") != std::string::npos, "encoded state for state_type string was accepted");

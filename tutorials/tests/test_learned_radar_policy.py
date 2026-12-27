@@ -12,7 +12,7 @@ for path in (ROOT / "lib", ROOT / "learning" / "radar_policy"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from radar_mount import RadarMount
+from radar_mount import RadarMount  # noqa: E402
 from evaluate import eligible_seeds, run_episode  # noqa: E402
 from learned_radar_policy import RadarPolicyModel, feature_vector  # noqa: E402
 

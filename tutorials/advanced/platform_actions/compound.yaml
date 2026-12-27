@@ -1,0 +1,13 @@
+kind: r2kernel.subsystem
+version: 1
+subsystem:
+  name: compound.cell
+  role: compound
+requires:
+  executor:
+    contract: component.platform_executor.v1
+exports:
+  platform:
+    contract: api.platform.v1
+    from:
+      requirement: executor

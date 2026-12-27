@@ -85,7 +85,7 @@ RobotPlatformManifest parse_robot_platform_manifest(const std::filesystem::path&
 
 // Python load_application_manifest: an app-role subsystem manifest and its
 // application section.
-ApplicationManifest parse_application_manifest(const std::filesystem::path& raw_path) {
+ApplicationManifest parse_application_manifest(const std::filesystem::path& raw_path, bool deployed = false) {
     const auto path = resolved_path(expand_user(raw_path));
     const YAML::Node document = load_yaml_mapping(path, "application manifest");
     ApplicationManifest manifest;
@@ -94,7 +94,7 @@ ApplicationManifest parse_application_manifest(const std::filesystem::path& raw_
     manifest.version = yaml_version(document["version"]);
     if (manifest.kind != "r2kernel.subsystem")
         throw ManifestError("Application manifest kind must be an app-role 'r2kernel.subsystem': " + path.string());
-    const SubsystemManifest subsystem = load_package_subsystem_manifest(path, std::nullopt);
+    const SubsystemManifest subsystem = load_package_subsystem_manifest(path, std::nullopt, deployed);
     if (subsystem.role != "app") {
         throw ManifestError("Application subsystem manifest " + path.string() + " has role " + python_repr(subsystem.role)
                             + "; expected 'app'");
@@ -137,6 +137,7 @@ void validate_instance_slot_assignment(const DeploymentManifest& deployment, con
         throw ManifestError("Deployment instance " + instance.name + " slot " + python_repr(slot_name)
                             + " references missing provided interface " + python_repr(interface_name));
     }
+    reject_unresolved(provided->second, "provides." + interface_name);
     if (provided->second.visibility != "public") {
         throw ManifestError("Deployment instance " + instance.name + " slot " + python_repr(slot_name)
                             + " uses interface " + python_repr(interface_name) + " with visibility "

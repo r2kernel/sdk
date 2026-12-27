@@ -37,6 +37,7 @@ for _path in (_SUPPORT_PY, _LIB):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from burn_sound import BurnSound  # noqa: E402
 from common import extract_payload, response_ok  # noqa: E402
 from control_cycles import ControlCycleIssuer, cycle_echo_matches  # noqa: E402
 from runtime import (  # noqa: E402
@@ -60,6 +61,15 @@ except ModuleNotFoundError as exc:
     raise SystemExit(format_python_import_error(exc.name))
 
 
+# Without a refresh, the gateway switches the output off after this time. A reply may
+# take as long, so a busy computer does not abort a pulse whose output is still held.
+MIN_LEASE_MS = 100.0
+# Switching off late does no harm, so it gets more time and is repeated until it is
+# confirmed. The whole trigger stays within the 1.5 s that the executor waits.
+SAFE_OFF_DEADLINE_MS = 200.0
+SAFE_OFF_RETRY_S = 0.8
+
+
 class IncineratorControllerSubsystem(ComponentSubsystem):
     """Implement a configured trigger actuator over a fail-safe digital output pulse.
 
@@ -67,6 +77,10 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
     sets the output, ``keep`` cycles maintain a HIGH output under the gateway
     lease, and a LOW output is always re-commanded so safe-off never depends on
     previously retained state.
+
+    ``trigger`` answers false only when the pulse was not confirmed as complete but
+    the output is confirmed off, so the caller may use the incinerator again. While
+    the output is not confirmed off, ``trigger`` raises.
     """
 
     def __init__(
@@ -97,6 +111,7 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
         self._last_control_tick_ns: int | None = None
         self._output_cycles = ControlCycleIssuer(lambda: self.now_ns())
         self._held_value: bool | None = None
+        self._sound = BurnSound(self)
 
     def on_initialize(self) -> bool:
         self.register_procedure("trigger", self._trigger, request_type=EMPTY, response_type=BOOL)
@@ -106,12 +121,17 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
     def on_start(self) -> bool:
         self._output_cycles.restart()
         self._held_value = None
+        self._sound.start()
         self.start_procedure_server()
         return True
 
     def on_terminate(self) -> bool:
-        self._best_effort_safe_off()
-        self.stop_procedure_server()
+        # A running pulse ends by itself and switches off. LOW during the pulse would only make its
+        # next refresh switch the output on again.
+        with self._burn_lock:
+            self._best_effort_safe_off()
+            self.stop_procedure_server()
+        self._sound.stop()
         return True
 
     def on_reset(self) -> bool:
@@ -128,43 +148,56 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
 
     def _trigger(self, _params: dict[str, Any] | None) -> dict[str, bool]:
         if not self._burn_lock.acquire(blocking=False):
-            return {"value": False}
+            raise RuntimeError("another pulse is still running")
 
         pulse_complete = False
         first_ack = False
-        safe_off_confirmed = False
         error = ""
         safe_off_error = ""
         try:
             deadline = time.monotonic() + self._pulse_ms / 1000.0
             first = True
             while first or time.monotonic() < deadline:
+                # The gateway lease begins at command generation. Include the
+                # round trip in the refresh period, including the first cycle.
+                next_refresh = time.monotonic() + self._control_period_ms / 1000.0
                 acknowledged, response = self._drive_output(True)
                 if first:
                     first_ack = acknowledged
                     first = False
+                    if acknowledged:
+                        self._sound.play()  # returns at once
                 if not acknowledged:
                     error = self._output_rejection_message(response, phase="HIGH")
                     break
-                remaining = deadline - time.monotonic()
+                remaining = min(deadline, next_refresh) - time.monotonic()
                 if remaining > 0.0:
-                    time.sleep(min(self._control_period_ms / 1000.0, remaining))
+                    time.sleep(remaining)
             pulse_complete = first_ack and not error and time.monotonic() >= deadline
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
         finally:
-            try:
-                safe_off_confirmed, off_response = self._drive_output(False)
-                if not safe_off_confirmed:
-                    safe_off_error = self._output_rejection_message(off_response, phase="safe-off")
-            except Exception as exc:
-                safe_off_error = f"safe-off {type(exc).__name__}: {exc}"
+            safe_off_error = self._switch_off()
             self._burn_lock.release()
 
-        fired = pulse_complete and safe_off_confirmed
         if error or safe_off_error:
             self.logger.warning("Trigger", "; ".join(message for message in (error, safe_off_error) if message))
-        return {"value": fired}
+        if safe_off_error:
+            raise RuntimeError(f"the output is not confirmed off: {safe_off_error}")
+        return {"value": pulse_complete}
+
+    def _switch_off(self) -> str:
+        """Repeat LOW until the gateway confirms it. Return why it is still unconfirmed, or no text."""
+        give_up = time.monotonic() + SAFE_OFF_RETRY_S
+        while True:
+            try:
+                confirmed, response = self._drive_output(False)
+                error = "" if confirmed else self._output_rejection_message(response, phase="safe-off")
+            except Exception as exc:
+                error = f"safe-off {type(exc).__name__}: {exc}"
+            if not error or time.monotonic() >= give_up:
+                return error
+            time.sleep(self._control_period_ms / 1000.0)
 
     @staticmethod
     def _output_rejection_message(response: dict[str, Any], *, phase: str) -> str:
@@ -191,6 +224,7 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
         if not keep:
             request["output"] = {"index": self._output_index, "value": bool(value)}
         period_ms = self._control_period_ms
+        limit_ms = max(period_ms * 5.0, MIN_LEASE_MS) if value else SAFE_OFF_DEADLINE_MS
         now_ns = self.now_ns()
         response = self.transact_bound_control(
             binding=self._binding,
@@ -198,13 +232,13 @@ class IncineratorControllerSubsystem(ComponentSubsystem):
             type="bytes",
             value=request,
             period_ms=period_ms,
-            deadline_ms=max(period_ms * 1.5, 20.0),
+            deadline_ms=limit_ms,
             last_tick_ns=self._last_control_tick_ns,
             request_type=TIMED_OUTPUT_CONTROL_REQUEST,
             response_type=TIMED_OUTPUT_CONTROL_RESPONSE,
             timing={
                 "generated_at_sync_ns": now_ns,
-                "valid_for_ns": int(max(period_ms * 3.0, 60.0) * 1_000_000),
+                "valid_for_ns": int(limit_ms * 1_000_000),
                 "late_policy": "reject",
             },
         )

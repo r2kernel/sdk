@@ -1,0 +1,21 @@
+version: 1
+id: msg.acme.match.v1
+kind: message_set
+description: Names that need care in Rust.
+messages:
+  Option:
+    description: Has the name of a type that generated code uses.
+    fields:
+    - {name: type, type: string, optional: true}
+    - {name: self, type: vector<Vec>, optional: true}
+  Vec:
+    fields:
+    - {name: max-speed, type: float32, description: Not a Rust name.}
+    - {name: 3d, type: bool, optional: true}
+    - {name: 'gen', type: f32}
+  String:
+    fields:
+    - {name: "\uC704\uCE58", type: string}
+  f32:
+    fields:
+    - {name: value, type: float32}

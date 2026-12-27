@@ -1,0 +1,10 @@
+version: 1
+id: action.tutorial.cleaner.pose.v1
+kind: action
+type: observation
+description: Read the latest map-relative pose of the cleaner.
+effect: read_only
+observation: msg.localization.v1/PoseEstimate
+semantics:
+  source: The localization component publishes pose estimates fused from positioning and odometry.
+  freshness: Compare observed_ns to the current synchronized time before using the estimate.

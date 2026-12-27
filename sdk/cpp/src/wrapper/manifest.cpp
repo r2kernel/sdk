@@ -1,6 +1,7 @@
 // Manifest and binding model (Python SDK r2kernel/manifest/model.py): binding
 // references and static deployment resolution. Cold code in its own unit.
 #include "r2kernel/wrapper/manifest.hpp"
+#include "manifest_unresolved.hpp"
 
 #include <algorithm>
 
@@ -39,6 +40,7 @@ BoundInterface resolve_target(const DeploymentManifest& deployment, const Bindin
                               const InterfaceDeclaration& required, const BindingReference& target,
                               const std::vector<std::string>& export_path) {
     const std::string target_ref = target.format();
+    reject_unresolved(required, "requires." + source.interface_name);
     if (std::find(export_path.begin(), export_path.end(), target_ref) != export_path.end()) {
         std::string chain;
         for (const auto& item : export_path) chain += item + " -> ";
@@ -63,6 +65,7 @@ BoundInterface resolve_target(const DeploymentManifest& deployment, const Bindin
     const bool is_exported = exported != provider->exports.end();
     if (!is_provided && !is_exported)
         throw ManifestError("Binding target does not provide or export interface: " + target_ref);
+    if (is_provided) reject_unresolved(provided->second, "provides." + target.interface_name);
     const std::string& declared_contract = is_provided ? provided->second.contract : exported->second.contract;
     if (consumer != nullptr && consumer->role == "app" && !is_exported && provider->role != "component") {
         throw ManifestError("Application subsystem " + source.subsystem

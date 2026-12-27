@@ -43,6 +43,11 @@ instances:
     slots:
       navigation_component: navigation
     launch: managed
+  component.cleaner_executor:
+    package: ../subsystems/component.cleaner_executor
+    slots:
+      platform_executor: platform_executor
+    launch: managed
   compound.cleaner:
     package: ../subsystems/compound.cleaner
     launch: managed
@@ -56,27 +61,33 @@ instances:
     launch: managed
 
 bindings:
-  app.cleaner.teleop.body_motion:
-    to: compound.cleaner.body_motion
-  app.cleaner.teleop.manipulation:
-    to: compound.cleaner.articulated_trajectory
-  app.cleaner.teleop.gripper:
-    to: compound.cleaner.gripper_control
-  app.cleaner.teleop.trash_disposal:
-    to: compound.cleaner.trash_disposal
+  app.cleaner.teleop.platform:
+    to: compound.cleaner.platform
   compound.cleaner.localization:
     to: component.localizer.localizer
   compound.cleaner.mobility:
     to: component.mobile.mobile_base
-  compound.cleaner.navigation:
-    to: component.navigation.navigation
   compound.cleaner.manipulation:
     to: component.manipulation.manipulator
   compound.cleaner.gripper:
     to: component.gripper.gripper
-  compound.cleaner.incinerator:
-    to: component.incinerator.incinerator
   compound.cleaner.perception:
+    to: component.perception.perception
+  compound.cleaner.executor:
+    to: component.cleaner_executor.platform_executor
+  component.cleaner_executor.localization:
+    to: component.localizer.localizer
+  component.cleaner_executor.mobility:
+    to: component.mobile.mobile_base
+  component.cleaner_executor.navigation:
+    to: component.navigation.navigation
+  component.cleaner_executor.manipulation:
+    to: component.manipulation.manipulator
+  component.cleaner_executor.gripper:
+    to: component.gripper.gripper
+  component.cleaner_executor.incinerator:
+    to: component.incinerator.incinerator
+  component.cleaner_executor.perception:
     to: component.perception.perception
   component.mobile.actuator_servo:
     to: gateway.device_gateway.actuator_servo
@@ -86,6 +97,8 @@ bindings:
     to: gateway.device_gateway.digital_io
   component.incinerator.timed_digital_output:
     to: gateway.device_gateway.timed_digital_output
+  component.incinerator.speaker:
+    to: gateway.device_gateway.speaker
   component.perception.radar_source:
     to: gateway.device_gateway.radar_source
   component.localizer.gnss_source:

@@ -37,7 +37,8 @@ PublishedFrameChecks provided_frame_checks(const SubsystemManifest& manifest);
 std::string spatial_status_json(const SpatialDeclaration& spatial);
 // Defined in subsystem_deployment.hpp.
 SubsystemManifest load_package_subsystem_manifest(const std::filesystem::path& path,
-                                                  std::optional<std::filesystem::path> package_root);
+                                                  std::optional<std::filesystem::path> package_root,
+                                                  bool deployed = false);
 std::filesystem::path expand_user(const std::filesystem::path& path);
 std::filesystem::path resolved_path(const std::filesystem::path& path);
 
@@ -273,7 +274,8 @@ ManifestInterfaceStatus parse_manifest_interface(
     const std::string& section,
     const std::string& name,
     const YAML::Node& node,
-    bool default_required
+    bool default_required,
+    bool deployed
 ) {
     const std::string field = section + "." + name;
     ManifestInterfaceStatus status;
@@ -299,10 +301,12 @@ ManifestInterfaceStatus parse_manifest_interface(
         throw ManifestError(field + " has unsupported visibility " + python_repr(status.visibility)
                             + "; expected one of public, internal");
     }
-    if (status.visibility == "public" && !is_known_public_contract(status.contract)) {
-        throw ManifestError(field + " uses unknown public contract " + python_repr(status.contract)
-                            + "; public subsystem interfaces must reference a R2Kernel spec contract "
-                              "(component.* or api.*). Use visibility: internal for private/tutorial wiring.");
+    status.required = yaml_bool(mapping["required"], default_required);
+    const bool unresolved = status.visibility == "public" && !is_known_public_contract(status.contract);
+    if (unresolved
+        && !(deployed && (starts_with(status.contract, "api.") || starts_with(status.contract, "component."))
+             && (section == "provides" || !status.required))) {
+        throw unknown_public_contract(field, status.contract);
     }
     status.labels = yaml_string_mapping(mapping["labels"], field + ".labels");
     status.endpoints = yaml_endpoint_mapping(mapping["endpoints"], field + ".endpoints");
@@ -310,7 +314,7 @@ ManifestInterfaceStatus parse_manifest_interface(
         throw ManifestError(field + " declares endpoints on a public interface; "
                                     "public interface endpoints are defined by the referenced R2Kernel spec contract");
     }
-    status.required = yaml_bool(mapping["required"], default_required);
+    if (unresolved) status.visibility = kUnresolvedVisibility;
     status.cardinality = yaml_string(mapping["cardinality"]);
     if (status.cardinality.empty()) status.cardinality = "one";
     return status;
@@ -318,7 +322,8 @@ ManifestInterfaceStatus parse_manifest_interface(
 
 std::map<std::string, ManifestInterfaceStatus> parse_manifest_interface_section(
     const YAML::Node& node,
-    const std::string& section
+    const std::string& section,
+    bool deployed
 ) {
     std::map<std::string, ManifestInterfaceStatus> out;
     if (!yaml_present(node)) {
@@ -332,7 +337,7 @@ std::map<std::string, ManifestInterfaceStatus> parse_manifest_interface_section(
         if (name.empty()) {
             throw ManifestError(section + " contains an empty interface name");
         }
-        out[name] = parse_manifest_interface(section, name, item.second, true);
+        out[name] = parse_manifest_interface(section, name, item.second, true, deployed);
     }
     return out;
 }
@@ -374,6 +379,7 @@ std::map<std::string, ManifestExportStatus> parse_manifest_exports(
             throw ManifestError("exports." + name + ".from.requirement references unknown requirement "
                                 + python_repr(requirement));
         }
+        reject_unresolved(required->second, "requires." + requirement);
         if (required->second.visibility != "public" || !starts_with(required->second.contract, "component.")) {
             throw ManifestError("exports." + name + " must project a public component.* requirement, got "
                                 + required->second.contract);
@@ -435,7 +441,7 @@ void append_unique(std::vector<std::string>& values, const std::string& value) {
 
 // Parses and validates the subsystem manifest file at path with the contract
 // specs currently in scope (Python _load_subsystem_manifest).
-SubsystemManifest parse_subsystem_manifest_file(const std::filesystem::path& path) {
+SubsystemManifest parse_subsystem_manifest_file(const std::filesystem::path& path, bool deployed) {
     const YAML::Node doc = load_yaml_mapping(path, "subsystem manifest");
     SubsystemManifest manifest;
     manifest.path = path;
@@ -453,8 +459,8 @@ SubsystemManifest parse_subsystem_manifest_file(const std::filesystem::path& pat
         throw ManifestError("Subsystem " + manifest.name + " has unsupported role " + python_repr(manifest.role)
                             + "; expected one of " + kSubsystemRoles);
     }
-    manifest.requirements = parse_manifest_interface_section(doc["requires"], "requires");
-    manifest.provides = parse_manifest_interface_section(doc["provides"], "provides");
+    manifest.requirements = parse_manifest_interface_section(doc["requires"], "requires", deployed);
+    manifest.provides = parse_manifest_interface_section(doc["provides"], "provides", deployed);
     manifest.exports = parse_manifest_exports(doc["exports"], manifest.role, manifest.requirements, path);
     std::vector<std::string> overlap;
     for (const auto& [name, _] : manifest.exports)
@@ -846,6 +852,7 @@ void validate_manifest_role_policy(const SubsystemManifest& manifest) {
     if (manifest.role == "gateway") {
         for (const auto& [section, interfaces] : sections) {
             for (const auto& [name, declaration] : *interfaces) {
+                if (is_unresolved(declaration)) continue;
                 const std::string field = section + "." + name;
                 std::vector<std::string> non_control;
                 for (const auto& [kind, endpoints] : declaration.endpoints)
@@ -896,6 +903,7 @@ void validate_manifest_role_policy(const SubsystemManifest& manifest) {
     }
     for (const auto& [section, interfaces] : sections) {
         for (const auto& [name, declaration] : *interfaces) {
+            if (is_unresolved(declaration)) continue;
             const std::string field = section + "." + name;
             const auto explicit_controls = declaration.endpoints.find("controls");
             if (explicit_controls != declaration.endpoints.end() && !explicit_controls->second.empty()) {

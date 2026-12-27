@@ -15,6 +15,7 @@ from .model import (
     ManifestError,
     ROBOT_PLATFORM_ROLES,
     RobotPlatformSlot,
+    _reject_unresolved,
 )
 
 if TYPE_CHECKING:
@@ -189,6 +190,7 @@ def _validate_deployment_instance_slot_assignment(
             f"Deployment instance {instance.name} slot {slot_name!r} references missing "
             f"provided interface {interface_name!r}"
         )
+    _reject_unresolved(provided, f"provides.{interface_name}")
     if provided.visibility != "public":
         raise ManifestError(
             f"Deployment instance {instance.name} slot {slot_name!r} uses interface "

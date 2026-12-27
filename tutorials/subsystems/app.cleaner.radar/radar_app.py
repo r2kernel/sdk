@@ -6,7 +6,6 @@ import os
 import sys
 import threading
 import time
-from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +38,7 @@ for _path in (_SUPPORT_PY, _LIB):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from common import WORLD_EVENT_SIZE, parse_bool_text  # noqa: E402
+from common import parse_bool_text  # noqa: E402
 from runtime import (  # noqa: E402
     default_manifest_path,
     default_user_data_path,
@@ -55,9 +54,10 @@ except ModuleNotFoundError as exc:
     raise SystemExit(format_python_import_error(exc.name))
 
 from app_base import CleanerApplicationBase  # noqa: E402
+from cleaner_contract import POSE  # noqa: E402
+from localization_math import planar_pose  # noqa: E402
 from navigation_math import body_pose_in_radar, radar_point_in_body  # noqa: E402
-from localization_math import planar_pose
-from standard_types import APP_STATUS, EMPTY, POSE_ESTIMATE, pose  # noqa: E402
+from standard_types import APP_STATUS, EMPTY, pose  # noqa: E402
 
 
 BODY_FRAME_ID = "cleaner_base"
@@ -67,11 +67,12 @@ RADAR_FRAME_ID = "cleaner_radar"
 class RadarTargetQueue:
     """Keep a map anchor across a sweep, but retire it after prolonged loss."""
 
-    def __init__(self, *, loss_timeout_s: float = 4.2) -> None:
+    def __init__(self, *, loss_timeout_s: float, match_radius_m: float) -> None:
         self.anchor: dict[str, Any] | None = None
         self.sequence = 0
         self.last_motion_end = 0.0
         self._loss_timeout_s = loss_timeout_s
+        self._match_radius_m = match_radius_m
         self._last_seen = 0.0
         self._session_id: str | None = None
 
@@ -87,7 +88,9 @@ class RadarTargetQueue:
         if session_id is not None and session_id != self._session_id:
             self._session_id = session_id
             self.complete_active()
-        if self.anchor is not None and now - self._last_seen >= self._loss_timeout_s:
+        # A long drive can span a whole sweep. Allow another sweep while
+        # stationary before accepting an unrelated object as the next target.
+        if self.anchor is not None and now - max(self._last_seen, self.last_motion_end) >= self._loss_timeout_s:
             self.complete_active()
         if not contacts:
             return None
@@ -104,7 +107,7 @@ class RadarTargetQueue:
             return math.hypot(contact["map_x"] - anchor["x"], contact["map_y"] - anchor["y"])
 
         nearest = min(contacts, key=distance)
-        if distance(nearest) > 0.015:
+        if distance(nearest) > self._match_radius_m:
             return None
         # A changing ID can still describe the same stationary object; polling
         # the same observation again must not extend the loss timeout.
@@ -145,16 +148,14 @@ class RadarCleanerApp(CleanerApplicationBase):
         self._stop_loop = threading.Event()
         self._worker: threading.Thread | None = None
         self._progress_tick = 0
-        self._targets = RadarTargetQueue()
-        self._pose_samples = deque(maxlen=160)
-        self._pose_lock = threading.Lock()
+        self._targets = RadarTargetQueue(
+            loss_timeout_s=self._settings["radar_lock_timeout_s"],
+            match_radius_m=self._settings["radar_match_radius_m"],
+        )
 
     def on_initialize(self) -> bool:
         if not super().on_initialize():
             return False
-        self.register_event_subscribe(
-            topic="pose_estimate", type=POSE_ESTIMATE, size=WORLD_EVENT_SIZE, callback=self._on_pose
-        )
         self.register_procedure("start", self._start, request_type=EMPTY, response_type=APP_STATUS)
         self.register_procedure("stop", self._stop, request_type=EMPTY, response_type=APP_STATUS)
         return True
@@ -174,12 +175,16 @@ class RadarCleanerApp(CleanerApplicationBase):
         self._stop({})
         return super().on_pause()
 
-    def on_resume(self) -> bool:
-        return super().on_resume()
-
     def on_stop(self) -> bool:
         self._stop({})
         return super().on_stop()
+
+    def on_reset(self) -> bool:
+        self._stop({})
+        return super().on_reset()
+
+    def _is_stopping(self) -> bool:
+        return self._stop_loop.is_set()
 
     def _start(self, _params: dict[str, Any] | None) -> dict[str, Any]:
         if self._worker is not None and self._worker.is_alive():
@@ -195,14 +200,23 @@ class RadarCleanerApp(CleanerApplicationBase):
 
     def _stop(self, _params: dict[str, Any] | None) -> dict[str, Any]:
         self._stop_loop.set()
-        self._safe_stop_drive()
+        stopped = self._safe_stop_drive()
         if self._worker is not None:
+            # A worker that still waits for a reply starts nothing more. Start waits for its end.
             self._worker.join(timeout=1.0)
-            self._worker = None
-        self._targets.clear()
-        status = self._set_status(action="radar.stop", active=False)
+        if stopped:
+            self._set_status(action="radar.stop", active=False)
         self._publish_status(reason="radar.stop")
-        return status
+        return self._status_payload(reason="radar.stop")
+
+    def _report(self, action: str, result: dict[str, Any], *, publish: bool = True) -> None:
+        """Report from the worker. After Stop, only Stop describes the App."""
+        with self._status_lock:
+            if self._is_stopping():
+                return
+            self._set_status(action=action, result=result, active=True)
+        if publish:
+            self._publish_status(reason=action)
 
     def _command(self, params: dict[str, Any] | None) -> dict[str, Any]:
         command = str((params or {}).get("command") or (params or {}).get("action") or "status").strip().lower()
@@ -217,55 +231,66 @@ class RadarCleanerApp(CleanerApplicationBase):
             try:
                 self._loop_once()
             except Exception as exc:
+                if self._is_stopping():
+                    return
                 self._record_loop_error(action="radar.error", exc=exc)
                 self._stop_loop.wait(0.35)
 
-    def _on_pose(self, sample, timestamp, _timing=None):
-        if isinstance(sample, dict) and sample.get("frame_id") == "map":
-            with self._pose_lock:
-                self._pose_samples.append((int(timestamp), planar_pose(sample)))
-
-    def _status_payload_locked(self, *, reason):
+    def _status_payload_locked(self, *, reason: str) -> dict[str, Any]:
         payload = super()._status_payload_locked(reason=reason)
         payload["target_lock"] = self._targets.anchor if self._active else None
         return payload
+
+    def _map_contacts(
+        self, tracks: list[dict[str, Any]], body_radar_transform: dict[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        observation = self.platform.read_observations(POSE)
+        value = observation["payload"]
+        if value["frame_id"] != "map":
+            raise ValueError("radar tracking requires a map pose")
+        x, y, yaw = planar_pose(value)
+        stamp = observation["observed_ns"]
+        tolerance_ns = self._settings["radar_pose_tolerance_ms"] * 1_000_000
+        contacts = []
+        for track in tracks:
+            if abs(stamp - int(track["observed_at_sync_ns"])) > tolerance_ns:
+                continue
+            bearing = math.radians(float(track["bearing_deg"]))
+            distance = float(track["distance"])
+            if not math.isfinite(distance) or distance <= 0 or not math.isfinite(bearing):
+                continue
+            bx, by = distance * math.cos(bearing), distance * math.sin(bearing)
+            if body_radar_transform is not None:
+                bx, by = radar_point_in_body(bx, by, body_radar_transform)
+            contacts.append({
+                **track, "body_x": bx, "body_y": by,
+                "map_x": x + math.cos(yaw) * bx - math.sin(yaw) * by,
+                "map_y": y + math.sin(yaw) * bx + math.cos(yaw) * by,
+            })
+        return contacts
 
     def _loop_once(self) -> None:
         scan = self._scan(max_range=self._scan_range)
         source_frame_id = scan.get("source_frame_id")
         if source_frame_id not in {BODY_FRAME_ID, RADAR_FRAME_ID}:
             raise ValueError(f"unsupported radar observation frame: {source_frame_id!r}")
+        # Ignore measurements taken during motion or before localization settled.
         since_motion_ms = (time.monotonic() - self._targets.last_motion_end) * 1000
-        tracks = [d for d in scan.get("detections", []) if isinstance(d, dict) and d.get("fresh") is True
-                  and float(d.get("observation_age_ms", 0)) + 200 < since_motion_ms]
-        with self._pose_lock:
-            poses = list(self._pose_samples)
+        tracks = [
+            d for d in scan.get("detections", [])
+            if isinstance(d, dict) and d.get("fresh") is True and d.get("observed_at_sync_ns")
+            and float(d["observation_age_ms"]) + self._settings["radar_settle_ms"] < since_motion_ms
+        ]
         body_radar_transform = None
         if tracks and source_frame_id == RADAR_FRAME_ID:
             body_radar_transform = self.lookup_frame_transform(BODY_FRAME_ID, RADAR_FRAME_ID)
-        contacts = []
-        for d in tracks:
-            if not poses or not d.get("observed_at_sync_ns"):
-                continue
-            observed = int(d["observed_at_sync_ns"])
-            stamp, (x, y, yaw) = min(poses, key=lambda sample: abs(sample[0] - observed))
-            if abs(stamp - observed) > 350_000_000:
-                continue
-            bearing = math.radians(float(d["bearing_deg"]))
-            distance = float(d["distance"])
-            if not math.isfinite(distance) or distance <= 0 or not math.isfinite(bearing):
-                continue
-            bx, by = distance * math.cos(bearing), distance * math.sin(bearing)
-            if body_radar_transform is not None:
-                bx, by = radar_point_in_body(bx, by, body_radar_transform)
-            contacts.append({**d, "body_x": bx, "body_y": by,
-                             "map_x": x + math.cos(yaw)*bx - math.sin(yaw)*by,
-                             "map_y": y + math.sin(yaw)*bx + math.cos(yaw)*by})
+        contacts = self._map_contacts(tracks, body_radar_transform) if tracks else []
         target = self._targets.select(contacts, session_id=scan.get("session_id"))
         if target is None:
             reason = "radar.awaiting_rescan" if self._targets.anchor else "radar.no_target"
-            self._set_status(action=reason, result={"scan_range": self._scan_range, "detections": len(contacts)}, active=True)
-            self._publish_progress(reason=reason)
+            self._progress_tick += 1
+            self._report(reason, {"scan_range": self._scan_range, "detections": len(contacts)},
+                         publish=self._progress_tick % 5 == 0)
             return
         body_x, body_y = target["body_x"], target["body_y"]
         body_distance = math.hypot(body_x, body_y)
@@ -294,36 +319,25 @@ class RadarCleanerApp(CleanerApplicationBase):
         else:
             goal_x, goal_y, goal_yaw = body_goal_x, body_goal_y, body_bearing
         goal = pose(x=goal_x, y=goal_y, yaw=goal_yaw)
-        self._set_status(action="radar.navigate", result={"target": target}, active=True)
-        self._publish_status(reason="radar.navigate")
-        navigation = self._navigate_to_pose(
-            frame_id=source_frame_id,
-            target_pose=goal,
-            should_cancel=self._stop_loop.is_set,
-            timeout_s=8.0,
-        )
-        self._targets.last_motion_end = time.monotonic()
+        self._report("radar.navigate", {"target": target})
+        try:
+            navigation = self._navigate_to_pose(
+                frame_id=source_frame_id,
+                target_pose=goal,
+                timeout_s=8.0,
+            )
+        finally:
+            self._targets.last_motion_end = time.monotonic()
         if not bool(navigation.get("completed")):
             if str(navigation.get("state") or "") != "canceled":
-                self._set_status(
-                    action="radar.navigation_failed",
-                    result={"target": target, "navigation": navigation},
-                    active=True,
-                )
-                self._publish_status(reason="radar.navigation_failed")
+                self._report("radar.navigation_failed", {"target": target, "navigation": navigation})
             return
         # Navigation changes the target geometry. Collect only after the next
         # radar observation confirms the updated distance and bearing.
-        self._set_status(
-            action="radar.navigation_done",
-            result={"target_id": target.get("id"), "navigation": navigation},
-            active=True,
-        )
-        self._publish_status(reason="radar.navigation_done")
+        self._report("radar.navigation_done", {"target_id": target.get("id"), "navigation": navigation})
 
     def _collect_target(self, target: dict[str, Any], *, body_distance: float) -> None:
-        self._set_status(action="radar.collect", result={"target": target}, active=True)
-        self._publish_status(reason="radar.collect")
+        self._report("radar.collect", {"target": target})
         steps: list[dict[str, Any]] = []
         extension = max(0.0, min((body_distance - 0.08) / 0.18, 1.0))
         try:
@@ -348,6 +362,8 @@ class RadarCleanerApp(CleanerApplicationBase):
             self._require_action(burned, field="fired", stage="burn")
             steps.append({"name": "burn", "state": "done", "detail": burned})
         except Exception as exc:
+            if self._is_stopping():
+                return  # Stop has ended this step, and the arm stays where it is.
             failure = {
                 "collected": False,
                 "target": target,
@@ -360,25 +376,19 @@ class RadarCleanerApp(CleanerApplicationBase):
             except Exception:
                 pass
             self._stop_loop.set()
-            self._safe_stop_drive()
-            self._set_status(action="radar.fault", result=failure, active=False)
+            stopped = self._safe_stop_drive()
+            self._set_status(action="radar.fault", result=failure, active=not stopped)
             self._publish_status(reason="radar.fault")
             return
 
         result = {"collected": True, "target": target, "steps": steps}
         self._targets.complete_active()
-        self._set_status(action="radar.collect_done", result=result, active=True)
-        self._publish_status(reason="radar.collect_done")
+        self._report("radar.collect_done", result)
 
     @staticmethod
     def _require_action(result: Any, *, field: str, stage: str) -> None:
         if not isinstance(result, dict) or not bool(result.get(field)):
             raise RuntimeError(f"{stage} failed: {result!r}")
-
-    def _publish_progress(self, *, reason: str) -> None:
-        self._progress_tick += 1
-        if self._progress_tick % 5 == 0:
-            self._publish_status(reason=reason)
 
 
 def main() -> int:
@@ -394,6 +404,7 @@ def main() -> int:
     parser.add_argument("--deployment-manifest", default=None, help="Path to the deployment binding manifest.")
     parser.add_argument("--user-data-path", default=None, help="Path to userdata directory.")
     args = parser.parse_args()
+    os.environ.setdefault("R2KERNEL_CONTRACT_SPEC_ROOTS", str(Path(__file__).resolve().parent / "spec"))
 
     ensure_control_running()
     wait_for_control_ready()

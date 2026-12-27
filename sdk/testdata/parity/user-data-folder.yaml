@@ -1,0 +1,59 @@
+# The user data folder and the settings of a Subsystem named "probe".
+# Read by sdk/python/tests/test_sdk_parity_cases.py,
+# sdk/cpp/tests/sdk_parity_cases_test.cpp and
+# sdk/rust/src/manifest/parity_tests.rs.
+#
+# The drivers create work/subsystem.yaml and `files` under an empty root, change
+# to work, clear R2KERNEL_PACKAGE_RUNTIME_DIR, set it to `runtime_dir` when the
+# case has one (<root> is replaced by the root), and construct the Subsystem,
+# with the option user_data_path when the case has `user_data`. The settings
+# must be `settings`, and after construction the file `config` must exist in
+# `folder` only when `is_created`. The drivers then save `saved: 1`: the next
+# Subsystem must read `settings` and this value from `folder`, and `files`
+# outside of `folder` must be unchanged.
+#
+# Without the option the folder is userdata in R2KERNEL_PACKAGE_RUNTIME_DIR,
+# which Control sets for a package, else ./userdata. An installed package is
+# read-only, so its own userdata/config is read as long as the program has not
+# saved, and is never written.
+cases:
+  - name: working_directory_outside_a_package
+    folder: work/userdata
+    settings: {}
+    is_created: true
+  - name: runtime_folder_in_a_package
+    runtime_dir: <root>/run
+    folder: run/userdata
+    settings: {}
+    is_created: true
+  - name: empty_variable_is_no_package
+    runtime_dir: ""
+    folder: work/userdata
+    settings: {}
+    is_created: true
+  - name: given_folder_in_a_package
+    runtime_dir: <root>/run
+    user_data: <root>/data
+    files: {work/userdata/config: "speed: 1\n"}
+    folder: data
+    settings: {}
+    is_created: true
+  - name: given_relative_folder_in_a_package
+    runtime_dir: <root>/run
+    user_data: ./userdata
+    files: {run/userdata/config: "speed: 1\n"}
+    folder: work/userdata
+    settings: {}
+    is_created: true
+  - name: settings_of_the_package
+    runtime_dir: <root>/run
+    files: {work/userdata/config: "speed: 1\n"}
+    folder: run/userdata
+    settings: {speed: 1}
+    is_created: false
+  - name: saved_settings_before_those_of_the_package
+    runtime_dir: <root>/run
+    files: {work/userdata/config: "speed: 1\n", run/userdata/config: "speed: 2\n"}
+    folder: run/userdata
+    settings: {speed: 2}
+    is_created: true

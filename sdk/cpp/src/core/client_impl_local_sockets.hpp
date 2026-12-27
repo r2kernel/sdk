@@ -77,24 +77,20 @@
     }
 
     bool write_all_fd(int fd, const std::string& data) {
-        const char* ptr = data.data();
-        std::size_t remaining = data.size();
-        while (remaining > 0) {
-            const auto sent = ::send(fd, ptr, remaining, 0);
-            if (sent <= 0) {
-                return false;
-            }
-            ptr += sent;
-            remaining -= static_cast<std::size_t>(sent);
-        }
-        return true;
+        return write_all_fd_bytes(fd, data.data(), data.size());
     }
 
     bool write_all_fd_bytes(int fd, const void* data, std::size_t size) {
+        // A peer that closed the connection must not end this process.
+#if defined(MSG_NOSIGNAL)
+        constexpr int send_flags = MSG_NOSIGNAL;
+#else
+        constexpr int send_flags = 0;
+#endif
         const auto* ptr = static_cast<const char*>(data);
         std::size_t remaining = size;
         while (remaining > 0) {
-            const auto sent = ::send(fd, ptr, remaining, 0);
+            const auto sent = ::send(fd, ptr, remaining, send_flags);
             if (sent <= 0) {
                 return false;
             }
@@ -304,47 +300,44 @@
         return out;
     }
 
-    bool handle_event_inline_deliver_request(const std::string& request) {
+    // An Event that Control delivered over the socket, and who receives it.
+    struct InlineEvent {
+        r2kernel::wrapper::EventPayload payload;
+        r2kernel::wrapper::EventTimingMetadata timing;
+        r2kernel::wrapper::EventCallback callback;
+        r2kernel::wrapper::EventMetadataCallback metadata_callback;
+    };
+
+    std::optional<InlineEvent> accept_event_inline_deliver_request(const std::string& request) {
         if (request.size() < 6 ||
             std::memcmp(request.data(), kEventInlineMagic, sizeof(kEventInlineMagic)) != 0 ||
             static_cast<std::uint8_t>(request[4]) != kEventInlineVersion ||
             static_cast<std::uint8_t>(request[5]) != kEventInlineKindDeliverReq) {
-            return false;
+            return std::nullopt;
         }
         std::size_t pos = 6;
         const auto topic = read_string_binary(request, pos);
         const auto timestamp_ns = read_i64_binary(request, pos);
         const auto published_at_sync_ns = read_i64_binary(request, pos);
-        const auto payload = read_bytes_binary(request, pos);
+        auto payload = read_bytes_binary(request, pos);
         if (!topic || !timestamp_ns || !published_at_sync_ns || !payload || pos != request.size()) {
-            return false;
+            return std::nullopt;
         }
 
-        r2kernel::wrapper::EventCallback callback;
-        r2kernel::wrapper::EventMetadataCallback metadata_callback;
+        InlineEvent event{std::move(*payload), {*timestamp_ns, *published_at_sync_ns, now_ns()}, {}, {}};
         {
             std::lock_guard<std::mutex> guard(mutex);
             const auto it = subscribe_specs.find(*topic);
             if (it == subscribe_specs.end()) {
-                return false;
+                return std::nullopt;
             }
-            callback = it->second.callback;
-            metadata_callback = it->second.metadata_callback;
+            event.callback = it->second.callback;
+            event.metadata_callback = it->second.metadata_callback;
         }
-        if (!callback && !metadata_callback) {
-            return false;
+        if (!event.callback && !event.metadata_callback) {
+            return std::nullopt;
         }
-        if (metadata_callback) {
-            metadata_callback(*payload, r2kernel::wrapper::EventTimingMetadata {
-                *timestamp_ns,
-                *published_at_sync_ns,
-                now_ns(),
-            });
-        }
-        if (callback) {
-            callback(*payload, *timestamp_ns);
-        }
-        return true;
+        return event;
     }
 
     void event_inline_local_loop(int listen_fd) {
@@ -361,6 +354,7 @@
             }
             const int client_fd = ::accept(listen_fd, nullptr, nullptr);
             if (client_fd < 0) {
+                pause_after_accept_error();
                 continue;
             }
 
@@ -385,10 +379,17 @@
                 if (!request.has_value()) {
                     break;
                 }
-                const bool ok = handle_event_inline_deliver_request(*request);
-                if (!write_framed_fd(client_fd, event_inline_deliver_response(ok))) {
+                // Control waits 200 ms for the answer. Then it closes the
+                // connection and delivers the Event again, over a new one or
+                // through shared memory. So answer before the callback, which
+                // may take longer, and drop an Event that Control has given up.
+                // The next Event waits in the socket until this callback ends.
+                const auto event = accept_event_inline_deliver_request(*request);
+                if (!write_framed_fd(client_fd, event_inline_deliver_response(event.has_value()))) {
                     break;
                 }
+                if (event && event->metadata_callback) event->metadata_callback(event->payload, event->timing);
+                if (event && event->callback) event->callback(event->payload, event->timing.observed_at_sync_ns);
             }
             ::close(client_fd);
         }

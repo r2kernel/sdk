@@ -1,0 +1,9 @@
+version: 1
+id: component.articulated.power.v1
+kind: component
+name: Articulated Power
+description: Standard component contract for the drive enable of an articulated device.
+conformance_apis:
+  - api.motion.articulated.power.v1
+spatial:
+  participation: none

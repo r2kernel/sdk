@@ -11,6 +11,7 @@ from r2kernel.core._control_shm import (
     receive_control_shm_frame,
     send_control_shm_frame,
 )
+from r2kernel.core import _control_server
 from r2kernel.core._control_shm_region import ControlShmRegion
 from r2kernel.core.control_cost_metrics import ControlCostMetrics
 from r2kernel.core.native_control import NativeControlClient
@@ -129,3 +130,45 @@ def test_unverified_development_handler_rejects_authority_context_before_callbac
         caller.close()
     assert "verified manager connection" in error
     assert dispatched == []
+
+
+def test_a_silent_connection_takes_no_channel_and_ends(monkeypatch) -> None:
+    monkeypatch.setattr(_control_server, "FIRST_REQUEST_TIMEOUT_S", 1.0)
+    provider = _provider(auth_required=False, identity="silent-peer")
+    provider._handler = lambda request: {"ts": time.time_ns(), "status": 0, "payload": request["payload"]}
+    silent, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    worker = threading.Thread(target=provider._local_connection_loop, args=(server,), daemon=True)
+    provider._server_connection_threads.add(worker)
+    worker.start()
+    caller = _Caller(provider)
+    try:
+        assert caller.call(b"first") == b"first"
+        assert provider._control_shm_budget.snapshot()["channels"] == 1
+        silent.settimeout(5.0)
+        assert silent.recv(1) == b""
+        worker.join(timeout=2.0)
+        assert not worker.is_alive()
+        # The connection that has sent a request stays.
+        assert caller.call(b"second") == b"second"
+    finally:
+        silent.close()
+        caller.close()
+    assert provider._control_shm_budget.snapshot()["channels"] == 0
+
+
+def test_a_peer_without_proof_takes_no_channel(monkeypatch) -> None:
+    provider = _provider(auth_required=True, identity="unproven-peer")
+    dispatched, channels = [], []
+    provider._handler = lambda request: dispatched.append(request) or {}
+
+    def refuse(*_args, **_kwargs):
+        channels.append(provider._control_shm_budget.snapshot()["channels"])
+        raise RuntimeError("no manager authority")
+
+    monkeypatch.setattr("r2kernel.core.resource.verify_manager_peer_connection", refuse)
+    caller = _Caller(provider)
+    try:
+        assert "no manager authority" in caller.call(b"request")
+    finally:
+        caller.close()
+    assert (channels, dispatched) == ([0], [])

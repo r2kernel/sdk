@@ -1,0 +1,11 @@
+kind: r2kernel.deployment
+version: 1
+subsystems:
+  app.production: mobile-app.yaml
+  compound.cell: compound.yaml
+  component.mobile: mobile.yaml
+bindings:
+  compound.cell.executor:
+    to: component.mobile.platform_executor
+  app.production.platform:
+    to: compound.cell.platform

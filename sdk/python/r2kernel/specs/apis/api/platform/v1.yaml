@@ -1,0 +1,134 @@
+version: 1
+id: api.platform.v1
+kind: api_contract
+name: Platform API
+description: A single binding for discovering and executing versioned actions through a platform executor.
+procedures:
+- name: describe_catalog
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: none
+    request_fields: {together: [generation, cursor]}
+    item_fields: {required: [kind, definition_hash, fingerprints]}
+- name: read_observations
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: none
+    request_fields: {required: [action_id, definition_hash], optional: [instance_id]}
+    item_fields: {required: [observed_ns, revision, payload], optional: [state, sequence, error]}
+- name: submit_task
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: queue_once_per_request_key
+    request_fields: {required: [action_id, definition_hash, request_key, payload]}
+    item_fields: {required: [task_id, request_key, definition_hash, state, revision, cancel_requested], optional: [error, payload, progress]}
+- name: get_task
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: none
+    request_fields: {one_of: [task_id, request_key]}
+    item_fields: {required: [task_id, request_key, definition_hash, state, revision, cancel_requested], optional: [error, payload, progress]}
+- name: list_tasks
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: none
+    request_fields: {together: [generation, cursor]}
+    item_fields: {required: [task_id, request_key, definition_hash, state, revision, cancel_requested], optional: [error, payload, progress]}
+- name: cancel_task
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: request_cancellation
+    request_fields: {required: [task_id]}
+    item_fields: {required: [task_id, request_key, definition_hash, state, revision, cancel_requested], optional: [error, payload, progress]}
+- name: set_state
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: compare_and_set_target
+    request_fields: {required: [action_id, definition_hash, request_key, revision, payload]}
+    item_fields: {required: [definition_hash, request_key, state, revision]}
+- name: open_session
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: grant_lease
+    request_fields: {required: [action_id, definition_hash, request_key, generation, ttl_ms]}
+    item_fields: {required: [session_id, request_key, definition_hash, state, sequence, expires_ns]}
+- name: get_session
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: none
+    request_fields: {required: [session_id, generation]}
+    item_fields: {required: [session_id, request_key, definition_hash, state, sequence, expires_ns]}
+- name: update_session
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: apply_reference
+    request_fields: {required: [session_id, generation, action_id, definition_hash, sequence, payload]}
+    item_fields: {required: [session_id, request_key, definition_hash, state, sequence, expires_ns]}
+- name: close_session
+  request: msg.platform.v1/Request
+  response: msg.platform.v1/Reply
+  timing_support: none
+  semantics:
+    idempotency: endpoint_defined
+    side_effects: release_lease
+    request_fields: {required: [session_id, generation]}
+    item_fields: {required: [session_id, request_key, definition_hash, state, sequence, expires_ns]}
+frames:
+  policy: endpoint_declared
+  dynamic_frames: owning_message_only
+timing:
+  clock_domain: r2kernel_sync
+  event_envelope:
+    observed: observed_at_sync_ns
+    published: published_at_sync_ns
+    received: received_at_sync_ns
+  control_envelope:
+    generated: generated_at_sync_ns
+    sent: sent_at_sync_ns
+    execute: execute_at_sync_ns
+    valid_until: valid_until_sync_ns
+state_model:
+  owner: provider
+  lifecycle: runtime_managed
+failure_semantics:
+  transport: runtime_status
+  domain: endpoint_response
+authority:
+  owner: provider
+  command_arbitration: provider_resource_groups
+limits:
+  source: provider
+  enforcement: provider
+conformance:
+  level: public
+  payload_time: runtime_envelope

@@ -1,0 +1,48 @@
+version: 1
+id: msg.motion.articulated.power.v1
+kind: message_set
+description: Drive power state and requests of an articulated device.
+messages:
+  JointDriveState:
+    description: Drive power of all joints of one device, as the hardware reports it.
+    fields:
+    - name: state
+      type: string
+      description: >-
+        off, turning_on, on, turning_off, or fault. Treat an unknown value as
+        not on.
+    - name: drive_on
+      type: bool
+      description: True only while every joint drive is reported on.
+    - name: fault_code
+      type: string
+      optional: true
+      description: Provider code of the latched drive fault. Present exactly when state is fault.
+    - name: detail
+      type: string
+      optional: true
+    - name: controller_id
+      type: string
+      description: New at every controller start. A change means that earlier requests are gone.
+  JointDriveRequest:
+    description: Request of the three drive procedures.
+    fields:
+    - name: reason
+      type: string
+      optional: true
+      description: Text for the provider's log.
+  JointDriveResult:
+    description: Whether the request was taken, and the state after taking it.
+    fields:
+    - name: accepted
+      type: bool
+    - name: code
+      type: string
+      description: >-
+        Empty when accepted. Otherwise fault_active, stop_active, not_at_rest,
+        not_ready, busy, or nothing_to_clear. Treat an unknown value as refused.
+    - name: detail
+      type: string
+      optional: true
+    - name: state
+      type: JointDriveState

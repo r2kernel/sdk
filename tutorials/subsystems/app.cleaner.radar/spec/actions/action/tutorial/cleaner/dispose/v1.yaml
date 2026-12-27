@@ -1,0 +1,13 @@
+version: 1
+id: action.tutorial.cleaner.dispose.v1
+kind: action
+type: task
+description: Trigger one disposal pulse on the simulated incinerator.
+effect: irreversible
+input: msg.core.common.primitive.v1/Empty
+result: msg.core.common.primitive.v1/BoolValue
+feedback: msg.core.common.primitive.v1/Empty
+semantics:
+  preconditions: The incinerator is available and the caller intends to dispose of the collected material.
+  completion: A true result confirms the timed pulse completed and the output returned to its safe off state.
+  cancel: Cancel before dispatch. A fired pulse cannot be undone. A failed task confirms that the output is off, but the material may have burned. Reconcile an unknown outcome before retrying.

@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
 from r2kernel.interface.codec import RustMessageCodec
 
@@ -97,6 +98,7 @@ def _runtime() -> SubsystemRuntime:
     runtime._operation_publish_topics_registered = set()
     runtime._operation_workers = []
     runtime._operation_server_enabled = True
+    runtime._handler_admission = HandlerAdmission()
     runtime._control_server_enabled = True
     runtime._procedure_server_enabled = False
     runtime._procedure_handler_context = threading.local()

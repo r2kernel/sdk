@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -58,11 +59,14 @@ from servo_simulator import (  # noqa: E402
     servo_control_response,
     servo_target_to_simulator_command,
 )
+from speaker_output import SpeakerOutput  # noqa: E402
 from standard_types import (  # noqa: E402
     BOOL,
     INDEXED_BOOL,
     SERVO_CONTROL_REQUEST,
     SERVO_CONTROL_RESPONSE,
+    SPEAKER_CONTROL_REQUEST,
+    SPEAKER_CONTROL_RESPONSE,
     TIMED_OUTPUT_CONTROL_REQUEST,
     TIMED_OUTPUT_CONTROL_RESPONSE,
     UINT32,
@@ -85,6 +89,7 @@ except ModuleNotFoundError as exc:
 
 SERVO_CONTROL_TOPIC = "servo_control"
 DIGITAL_OUTPUT_CONTROL_TOPIC = "digital_output_control"
+SPEAKER_CYCLE_TOPIC = "speaker_cycle"
 RADAR_CYCLE_TOPIC = "radar_cycle"
 RADAR_CYCLE_REQUEST = "msg.sensor.radar.v1/RadarCycleRequest"
 RADAR_CYCLE_RESPONSE = "msg.sensor.radar.v1/RadarCycleResponse"
@@ -118,6 +123,24 @@ RADAR_SECTOR_FIELDS = {
     "revolution_complete",
     "returns",
 }
+_OUTPUTS_CLOSED = "the digital outputs are switched off until the gateway starts again"
+
+
+def _incineration_acknowledged(result: dict[str, Any]) -> bool:
+    """The arena's ok flag counts burned items. The output acknowledges a pulse."""
+    if result.get("error"):
+        return False
+    if result.get("ok") is True:
+        return True
+    # Only a completed incineration snapshot can confirm an empty pulse.
+    # An ambiguous reply must still take the device_error path.
+    match result:
+        case {"ok": False, "burned": [], "state": {
+            "kind": "robot_cleaner.world", "reason": "incinerate", "score": {"payload": 0},
+        }}:
+            return True
+        case _:
+            return False
 
 
 class SimulatorClient:
@@ -159,7 +182,7 @@ class SimulatorClient:
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
                 value = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
             raise RuntimeError(f"simulator request failed: {exc}") from exc
         if not isinstance(value, dict):
             raise RuntimeError("simulator response must be a JSON object")
@@ -191,9 +214,11 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
             else _ROOT / "config" / "gnss_fixture.yaml"
         )
         self._gnss_response_normalizer = GnssResponseNormalizer(self._gnss_fixture)
+        self._speaker = SpeakerOutput(self, self._simulator)
         self._digital_outputs: dict[int, bool] = {}
         self._digital_output_expiry_ns: dict[int, int] = {}
         self._digital_output_lock = threading.Lock()
+        self._digital_outputs_open = False
         self._digital_output_ordering = ControlCycleOrdering()
         self._digital_output_hold: TimedOutputHold | None = None
         self._servo_lock = threading.Lock()
@@ -224,6 +249,13 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
             self._digital_output_control,
             request_type=TIMED_OUTPUT_CONTROL_REQUEST,
             response_type=TIMED_OUTPUT_CONTROL_RESPONSE,
+            timing_support="required",
+        )
+        self.register_control_endpoint(
+            SPEAKER_CYCLE_TOPIC,
+            self._speaker.control,
+            request_type=SPEAKER_CONTROL_REQUEST,
+            response_type=SPEAKER_CONTROL_RESPONSE,
             timing_support="required",
         )
         self.register_control_endpoint(
@@ -259,13 +291,17 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
 
     def on_start(self) -> bool:
         self._simulator.wait_until_ready()
-        self.start_control_server()
+        self._speaker.start()
+        # An output may be on only while the watchdog runs, so the watchdog starts
+        # before the first command can arrive and stops after the last one.
         self._start_digital_output_watchdog()
+        self.start_control_server()
         return True
 
     def on_terminate(self) -> bool:
-        self._stop_digital_output_watchdog()
         self.stop_control_server()
+        self._stop_digital_output_watchdog()
+        self._speaker.stop()
         self.logger.info("Lifecycle", "device gateway terminated")
         return True
 
@@ -355,6 +391,8 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
         if index == 1:
             raise ValueError("digital output 1 is lease-controlled; use the digital_output_control Control")
         with self._digital_output_lock:
+            if not self._digital_outputs_open:
+                raise RuntimeError(_OUTPUTS_CLOSED)
             self._digital_output_expiry_ns.pop(index, None)
             return self._apply_digital_output(index, value)
 
@@ -368,7 +406,9 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
             hold = self._digital_output_hold
             channel = hold.channel_index if hold is not None else 0
             value = False
-            if cycle.intent.value == "command":
+            if not self._digital_outputs_open:
+                rejection = _OUTPUTS_CLOSED
+            elif cycle.intent.value == "command":
                 rejection, channel, value = timed_output_command_check(cycle, output, hold, source)
             elif cycle.intent.value == "keep":
                 rejection = timed_output_keep_check(
@@ -444,7 +484,7 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
         if index == 0:
             result = self._simulator.call("set_gripper", {"open": value})
         elif index == 1 and value and not previous:
-            result = self._simulator.call("incinerate", {})
+            result = {"ok": _incineration_acknowledged(self._simulator.call("incinerate", {}))}
         else:
             result = {"ok": True, "index": index, "value": value, "state": self._simulator.call("get_state")}
         self._digital_outputs[index] = value
@@ -459,6 +499,8 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
     def _start_digital_output_watchdog(self) -> None:
         if self._digital_watchdog_thread is not None and self._digital_watchdog_thread.is_alive():
             return
+        with self._digital_output_lock:
+            self._digital_outputs_open = True
         self._digital_watchdog_stop.clear()
         self._digital_watchdog_thread = threading.Thread(
             target=self._digital_output_watchdog_loop,
@@ -473,7 +515,10 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
             self._digital_watchdog_thread.join(timeout=1.0)
         self._digital_watchdog_thread = None
         with self._digital_output_lock:
-            active = [index for index, value in self._digital_outputs.items() if value and index in self._digital_output_expiry_ns]
+            # stop_control_server() waits only a short time for a running request. Refuse a
+            # late one: nothing would switch its output off again.
+            self._digital_outputs_open = False
+            active = list(self._digital_output_expiry_ns)
             self._digital_output_expiry_ns.clear()
             for index in active:
                 try:
@@ -490,10 +535,8 @@ class DeviceGatewaySubsystem(GatewaySubsystem):
                     for index, deadline_ns in self._digital_output_expiry_ns.items()
                     if deadline_ns <= now_ns
                 ]
+                # Also an output that reads LOW: its HIGH may have lost only the acknowledgement.
                 for index in expired:
-                    if not self._digital_outputs.get(index, False):
-                        self._digital_output_expiry_ns.pop(index, None)
-                        continue
                     try:
                         self._apply_digital_output(index, False)
                         self._digital_output_expiry_ns.pop(index, None)

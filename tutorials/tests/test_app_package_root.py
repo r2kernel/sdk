@@ -23,6 +23,7 @@ MISSING_ROOT = "could not locate R2Kernel tutorial runtime"
 
 # Packages that read tutorial data (fixture, mount) while they are constructed.
 CONSTRUCTED = {
+    "component.cleaner_executor": ("cleaner_executor.py", "CleanerExecutorSubsystem"),
     "component.localizer": ("localizer.py", "LocalizerSubsystem"),
     "gateway.device_gateway": ("device_gateway.py", "DeviceGatewaySubsystem"),
 }

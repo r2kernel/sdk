@@ -8,6 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 _ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "subsystems").is_dir() and (parent / "simulator").is_dir())
 _LIB = _ROOT / "lib"
@@ -17,6 +18,10 @@ for _path in (_LIB, _SIMULATOR):
         sys.path.insert(0, str(_path))
 
 from arena import ArenaSimulator  # noqa: E402
+from sound_output import SoundOutput  # noqa: E402
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_REQUEST_BYTES = 1 << 20  # The largest request is one second of sound.
 
 
 class ArenaServer(ThreadingHTTPServer):
@@ -36,6 +41,7 @@ class ArenaServer(ThreadingHTTPServer):
             radar_history_capacity=radar_history_capacity,
             gnss_fixture_path=gnss_fixture_path,
         )
+        self.sound = SoundOutput(str(time.time_ns()))
         self.quiet = quiet
         self._radar_capture_stop = threading.Event()
         self._radar_capture_thread: threading.Thread | None = None
@@ -155,21 +161,52 @@ class ArenaServer(ThreadingHTTPServer):
 class ArenaRequestHandler(BaseHTTPRequestHandler):
     server: ArenaServer
 
+    def _refused(self) -> bool:
+        """Refuse a web page from elsewhere: the API has no login, and it moves the robot.
+
+        A program sends no Origin. The viewer comes from the host that it asks for the simulator.
+        """
+        try:
+            host = urlsplit(f"//{self.headers.get('host', '')}").hostname
+            origin = self.headers.get("origin")
+            allowed = origin is None or urlsplit(origin).hostname in {host, *LOOPBACK_HOSTS}
+            # A page can point its own host name to this computer. A loopback server knows its names.
+            if self.server.server_address[0] in LOOPBACK_HOSTS:
+                allowed = allowed and host in LOOPBACK_HOSTS
+        except ValueError:
+            allowed = False
+        if not allowed:
+            self.send_error(403, "only programs and the tutorial viewer may use the simulator")
+        return not allowed
+
     def do_OPTIONS(self) -> None:
+        if self._refused():
+            return
         self.send_response(204)
         self._send_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self._refused():
+            return
         if self.path == "/health":
             self._send_json({"ok": True, "kind": "robot_cleaner.arena"})
             return
         if self.path == "/state":
             self._send_json(self.server.arena.get_state({}))
             return
+        url = urlsplit(self.path)
+        if url.path == "/sound":
+            query = parse_qs(url.query)
+            next_frame = query.get("next", [""])[0]
+            self._send_json(self.server.sound.read(
+                query.get("session", [None])[0], int(next_frame) if next_frame.isdecimal() and len(next_frame) < 19 else None))
+            return
         self.send_error(404, "unknown endpoint")
 
     def do_POST(self) -> None:
+        if self._refused():
+            return
         operation = self.path.strip("/")
         handlers = {
             "reset": self.server.arena.reset,
@@ -184,6 +221,7 @@ class ArenaRequestHandler(BaseHTTPRequestHandler):
             "start_snapshot": lambda _params: self.server.arena.start_snapshot(),
             "radar_cycle": self.server.arena.read_radar_cycle,
             "gnss_cycle": self.server.arena.read_gnss_cycle,
+            "play_sound": self.server.sound.play,
         }
         handler = handlers.get(operation)
         if handler is None:
@@ -205,6 +243,8 @@ class ArenaRequestHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or "0")
         if length <= 0:
             return {}
+        if length > MAX_REQUEST_BYTES:
+            raise ValueError(f"a request may have at most {MAX_REQUEST_BYTES} bytes")
         raw = self.rfile.read(length)
         if not raw:
             return {}
@@ -223,9 +263,12 @@ class ArenaRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_cors_headers(self) -> None:
-        self.send_header("access-control-allow-origin", "*")
-        self.send_header("access-control-allow-methods", "GET, POST, OPTIONS")
-        self.send_header("access-control-allow-headers", "content-type")
+        origin = self.headers.get("origin")  # _refused() has checked it.
+        if origin is not None:
+            self.send_header("access-control-allow-origin", origin)
+            self.send_header("vary", "origin")
+            self.send_header("access-control-allow-methods", "GET, POST, OPTIONS")
+            self.send_header("access-control-allow-headers", "content-type")
 
 
 def main() -> int:

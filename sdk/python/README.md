@@ -13,7 +13,90 @@ This package provides:
 - `r2kernel.interface`: packaged spec inventory access and helper bindings
 - `r2kernel.contract`: canonical profile/subsystem-class declaration loader and validator
 - `r2kernel.manifest`: mandatory subsystem/deployment manifest loader and binding resolver
+- `r2kernel.platform` exposes the Platform client, Executor and provider result types
 - `r2kernel.helper`: config/logging helpers
+
+## One platform binding
+
+The experimental Platform API lets one App use different Compound providers.
+Declare the Actions directly on the App binding in its subsystem manifest.
+
+```yaml
+requires:
+  platform:
+    contract: api.platform.v1
+    actions:
+      required: [action.material.transfer.v1]
+      optional: [action.cell.mode.v1]
+```
+
+Once the binding is active, use a credential provisioned for this App.
+
+```python
+from r2kernel.platform import PlatformClient
+
+credential = {"key_id": "production", "secret": app_secret}
+client = PlatformClient.from_subsystem(app, "platform", platform_id="cell", **credential)
+transfer = "action.material.transfer.v1"
+goal = {"material_id": "part-7", "source": "A", "destination": "B"}
+task = client.submit_task(transfer, goal, request_key="order-7")
+current = client.get_task(request_key="order-7")
+```
+
+Persist the ledger ID with the request key. Supply `ledger_id` when reconnecting.
+After an ambiguous timeout, look up the same key before considering a retry.
+Call `cancel_task(task_id)` to request cancellation and inspect the returned state.
+Use `read_observations` to verify a station or the effect of `set_state`. Pass
+the last `desired_revision` as the expected revision for a state update.
+For drive references use `open_session`, increasing sequences in
+`update_session` and `close_session`. Discard old references on expiry.
+
+On the Component, construct a `PlatformExecutor` with a catalog path, provider
+map, persistent SQLite path, `platform_id` and `grants` keyed by credential ID.
+Each `Grant` maps a separate secret of at least 32 bytes to an owner, permitted
+Actions and resources. Supply the deployment clock and synchronization check.
+Register the Executor in `on_initialize`, start the Procedure server in
+`on_start`, and call `tick()` regularly from a non-real-time worker. Stop the
+server before closing the Executor. Keep all provider methods bounded.
+To stop work on pause, stop the Procedure server, then call
+`cancel_tasks_and_sessions()`. It expires leases, cancels queued tasks and tells
+the provider of every other task to stop, also when its outcome is unknown. It
+returns `True` when every task and session has ended. `False` means that a device
+has not confirmed its stop. Repeat the call for a limited time, for example 1.5
+seconds. If it still returns `False`, report a failure and keep the tick worker
+running, because `tick()` repeats unconfirmed stops. Unconfirmed outcomes retain
+their reservations. Desired state revisions are preserved.
+`close()` takes one last stop step and then ends the Executor. Nothing repeats a
+stop after that, so call `cancel_tasks_and_sessions()` first.
+`tick()`, `cancel_tasks_and_sessions()` and `close()` give every device its turn
+and then raise the first error, for example of a ledger that cannot be written.
+Log it and keep calling `tick()`.
+`register` also lets an operator list and end such a reservation with
+`r2kernel subsystem reservations` and `r2kernel subsystem release`. The next
+`tick()` handles the request.
+If the deployment has a retention policy, `expire_task_details(task_id)` on
+the Executor removes payload details from a completed task. A later lookup
+still returns its ID and terminal state with the `details_expired` code.
+The request key remains reserved for the lifetime of the ledger.
+
+| Behavior | Provider methods |
+| --- | --- |
+| Task | `start`, `inspect`, `cancel`, `reconcile` return `Outcome` with the actual result or progress |
+| Observation | `observe` returns `Observation(payload, observed_ns, revision)` |
+| State | `set_state`, `reconcile`, `observe` track the target and the measured value separately |
+| Session | `update_session`, `expire_session`, `observe` enforce the sequence and local deadline |
+
+`update_session` and `expire_session` return `None`. An exception or any other value
+means that the device did not confirm. Repeating `expire_session` must be safe.
+`cancel` stops the device also when the outcome is unknown and for a task from before
+a restart, and repeating it must be safe. When it cannot confirm an end, the Executor
+asks `reconcile` next.
+Work that cannot start before the request deadline, or that was still queued when the
+Executor stopped, ends as `failed` and never reaches the provider.
+
+An irreversible Action requires an explicit `approve(owner, action_id, request_key, payload)`
+callback. The provider remains responsible for device constraints and independent
+reference expiry. Configure one controlling writer per physical resource.
 
 ## Utility conversions
 

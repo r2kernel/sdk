@@ -341,6 +341,7 @@ class EventMessageTypeTests(unittest.TestCase):
         client._subsystem_name = "event_owner"
         client._topic_handlers = {}
         client._max_subscribe_payload_size = 0
+        client._subscribe_seen = {}
         client._register_subscription = lambda **_kwargs: True
         return client
 
@@ -426,6 +427,14 @@ class EventMessageTypeTests(unittest.TestCase):
         self.assertEqual(logger.errors, [])
         payload = client.published[0]["payload"]
         self.assertEqual(codec.decode_message("msg.core.common.primitive.v1/StringValue", payload), {"value": "hello"})
+
+    def test_a_refused_event_is_not_reported_as_published(self) -> None:
+        client = _Client()
+        manager = EventTransportManager(logger=_Logger(), owner=_Owner(), client=client)  # type: ignore[arg-type]
+        self.assertTrue(manager.register_publish(topic="raw", type="bytes", size=4))
+        self.assertIs(manager.publish_event(topic="raw", value=b"ok", timestamp=1), True)
+        client.publish_event = lambda **_kwargs: False  # Too large, or no slot.
+        self.assertIs(manager.publish_event(topic="raw", value=b"too large", timestamp=2), False)
 
 
 if __name__ == "__main__":

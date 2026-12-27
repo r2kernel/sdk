@@ -1,0 +1,36 @@
+version: 1
+id: msg.acme.gripper.v1
+kind: message_set
+description: Messages of the Acme gripper, a package made up for the tests of the SDK.
+imports:
+  msg.acme.shapes: v1
+  msg.control: v1
+messages:
+  GripperState:
+    description: |
+      State of the gripper in the range [0, 1], see https://example.com/gripper.
+
+      - `closed` is 1 & <open> is 0
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+      description: Standard message by an imported name.
+    - name: pose
+      type: msg.core.spatial/Pose
+      optional: true
+      description: Standard message by a default version.
+    - name: twist
+      type: msg.core.spatial.v1/Twist
+    - name: fingers
+      type: vector<Finger>
+    - name: shape
+      type: msg.acme.shapes/Shape
+      optional: true
+    - name: last_command
+      type: api.acme.gripper.v1/MoveToArgs
+      optional: true
+  Finger:
+    fields:
+    - {name: name, type: str}
+    - {name: force_newton, type: double, optional: true}
+    - {name: in_contact, type: boolean}

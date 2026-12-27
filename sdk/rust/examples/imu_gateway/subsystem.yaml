@@ -1,0 +1,10 @@
+kind: r2kernel.subsystem
+version: 1
+
+subsystem:
+  name: gateway.imu
+  role: gateway
+
+provides:
+  imu:
+    contract: api.sensor.imu.source.v1

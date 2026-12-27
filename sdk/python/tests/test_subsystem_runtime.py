@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
 
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
 from r2kernel.core.codec_lifecycle import CodecLifecycle
 from r2kernel.core.native_control import NativeControlClient
@@ -57,6 +58,7 @@ def _runtime_with_client(client: _FakeClient) -> SubsystemRuntime:
     runtime._rust_message_codec = None
     runtime._codec_lifecycle = CodecLifecycle(runtime)
     runtime._logger = _FakeLogger()
+    runtime._handler_admission = HandlerAdmission()
     runtime._control_dispatch_running = False
     runtime._control_registration_check_interval_s = 5.0
     runtime._next_control_registration_check_at = 0.0
@@ -109,6 +111,37 @@ def _runtime_with_owner(owner) -> SubsystemRuntime:
 
 
 class SubsystemRuntimeControlTests(unittest.TestCase):
+    def test_platform_heartbeat_reuses_declarations_only_within_a_prepared_generation(self):
+        from r2kernel.manifest import subsystem_manifest_status_payload
+
+        owner = _PropertyBindingsOwner({"service": BindingReference("server", "service")})
+        runtime = _runtime_with_owner(owner)
+        runtime._codec_lifecycle = CodecLifecycle(runtime)
+        runtime._codec_lifecycle.generation = 1
+        owner.subsystem_manifest.requires["service"] = InterfaceDeclaration(
+            name="service", contract="api.platform.v1", actions={"required": (), "optional": ()},
+        )
+        runtime._codec_lifecycle.contract_codecs = {"api.platform.v1": {}}
+        owner.spatial_status_payload = lambda: {"revision": 1}
+        with patch("r2kernel.core.subsystem_runtime.subsystem_manifest_status_payload",
+                   wraps=subsystem_manifest_status_payload) as build:
+            first = runtime._manifest_status_payload()
+            first["bindings"].clear()
+            owner.spatial_status_payload = lambda: {"revision": 2}
+            second = runtime._manifest_status_payload()
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual(second["spatial_runtime"]["revision"], 2)
+            self.assertEqual(second["bindings"][0]["target"], "server.service")
+            owner._launch_bindings["service"] = BindingReference("other", "service")
+            self.assertEqual(runtime._manifest_status_payload()["bindings"][0]["target"], "other.service")
+            runtime._codec_lifecycle.generation += 1
+            runtime._manifest_status_payload()
+            self.assertEqual(build.call_count, 3)
+            runtime._codec_lifecycle.contract_codecs.clear()
+            runtime._manifest_status_payload()
+            runtime._manifest_status_payload()
+            self.assertEqual(build.call_count, 5)
+
     def test_manifest_status_accepts_read_only_launch_bindings_property_and_snapshots_it(self) -> None:
         source_bindings = {"service": BindingReference("server", "service")}
         owner = _PropertyBindingsOwner(MappingProxyType(source_bindings))

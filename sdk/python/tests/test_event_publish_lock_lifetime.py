@@ -61,6 +61,7 @@ def _client(backend) -> EventClient:
     client._logger = coerce_logger(None, default_name="lock-lifetime-test")
     client._buffer_pool = None
     client._publish_slots = {}
+    client._publish_topic_generations = {}
     client._publish_locks = {"topic": {"sub": backend.open("/lock")}}
     return client
 
@@ -115,6 +116,7 @@ class PublishLockLifetimeTests(unittest.TestCase):
             client._logger = coerce_logger(None, default_name="race")
             client._buffer_pool = None
             client._publish_slots = {}
+            client._publish_topic_generations = {}
             client._publish_locks = {"topic": {"sub": backend.open(name)}}
             stop = threading.Event()
             def publisher():

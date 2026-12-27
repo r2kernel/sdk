@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 TUTORIALS = Path(__file__).resolve().parents[1]
@@ -16,7 +16,9 @@ for path in (ROOT / "sdk" / "python", TUTORIALS / "lib", LEARNED_APP):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from cleaner_contract import POSE, load_settings  # noqa: E402
 from learned_radar_app import LearnedRadarCleanerApp, _RunCancelled  # noqa: E402
+from standard_types import pose  # noqa: E402
 
 
 def make_app() -> LearnedRadarCleanerApp:
@@ -40,7 +42,7 @@ def make_app() -> LearnedRadarCleanerApp:
     app._survey_until_ns = 0
     app._target_seen_ns = app._ignore_before_ns = app._target_number = 0
     app.now_ns = Mock(return_value=100)
-    app._pose_lock = threading.Lock()
+    app._settings = load_settings()
     app._pose_history = [(99, (0.18, 0.50, 0.0))]
     app._progress_tick = 0
     app._model_sha256 = "test-model"
@@ -76,14 +78,33 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
         self.assertTrue(app._adopt_radar_session("new"))
         self.assertIsNone(app._active_target_id)
 
+    def test_moving_return_uses_the_platform_pose_from_its_acquisition_time(self) -> None:
+        app = make_app()
+        del app._fresh_pose
+        app._pose_history.clear()
+        app._platform_lock = threading.RLock()
+        app._client = Mock()
+        read = app._client.read_observations
+        for stamp, x in ((1_000_000_000, 0.2), (1_000_000_000, 0.2), (1_200_000_000, 0.3)):
+            read.return_value = {"observed_ns": stamp, "payload": {"frame_id": "map", "pose": pose(x=x, y=0.5, yaw=0)}}
+            app.now_ns.return_value = stamp
+            current = app._fresh_pose()
+        read.assert_called_with(POSE)
+        self.assertEqual([stamp for stamp, _ in app._pose_history], [1_000_000_000, 1_200_000_000])
+        seen = {"id": "a", "fresh": True, "observed_at_sync_ns": 1_010_000_000, "distance": 0.2, "bearing_deg": 0.0}
+        target = app._tracked_observation({"source_frame_id": "cleaner_base", "detections": [seen]}, current)
+        self.assertAlmostEqual(app._target_point[0], 0.4)
+        self.assertAlmostEqual(target["distance"], 0.1)
+
     def test_new_session_refreshes_odom_and_surveys_before_driving_away(self) -> None:
         app = make_app()
         app._scan = Mock(return_value={"source_frame_id": "cleaner_base", "session_id": "new", "detections": []})
         app._drive = Mock(return_value={"accepted": True})
         app._loop_once()
+        app._drive.assert_called_once_with(vx=0.0, wz=0.0)
         app._stop_drive.assert_called_once_with()
         app._fresh_pose.assert_not_called()
-        app._drive.assert_not_called()
+        app._drive.reset_mock()
         app._loop_once()
         self.assertEqual(app._stop_drive.call_count, 2)
         app._drive.assert_not_called()
@@ -132,6 +153,24 @@ class LearnedRadarLifecycleTest(unittest.TestCase):
         app._stop({})
         restarted_worker.join(1.0)
         self.assertFalse(restarted_worker.is_alive())
+
+    def test_stop_reports_an_end_only_after_its_confirmation(self) -> None:
+        for confirmed in (True, False):
+            with self.subTest(confirmed=confirmed):
+                app = make_app()
+                app._safe_stop_drive.return_value = confirmed
+                app._stop({})
+                self.assertEqual([call.kwargs["active"] for call in app._set_status.call_args_list],
+                                 [False] if confirmed else [])
+
+    def test_reset_ends_the_run_first(self) -> None:
+        # A degraded App still runs its worker, and Reset is allowed in that state.
+        app = make_app()
+        app._stop = Mock()
+        with patch("app_base.CleanerApplicationBase.on_reset", return_value=True) as reset:
+            self.assertTrue(app.on_reset())
+        app._stop.assert_called_once_with({})
+        reset.assert_called_once_with()
 
     def test_stop_serializes_with_every_collection_actuation(self) -> None:
         stages = ("open", "extend", "close", "shrink", "burn")
@@ -246,7 +285,8 @@ class LearnedRadarObservationTest(unittest.TestCase):
         scan["session_id"] = "reset"
         app._loop_once()
         self.assertIsNone(app._active_target_id)
-        app._drive.assert_not_called()
+        app._drive.assert_called_once_with(vx=0.0, wz=0.0)
+        app._drive.reset_mock()
 
         now = app._ignore_before_ns + 1_800_000_000
         app.now_ns.return_value = now

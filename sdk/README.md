@@ -6,11 +6,12 @@ Current scope:
 
 - Python client wrapper
 - C++ client wrapper
+- Rust SDK
 - datatype adapters
 - lifecycle helpers
 - client launch/CLI entry points
 - managed UDP, TCP, CAN, and device broker helpers for launcher-owned package processes
-  (`ResourceBrokerClient` in both SDKs)
+  (`ResourceBrokerClient`)
 
 The Python and C++ SDKs expose the same subsystem surface (manifests, bindings
 and bound calls, configuration document, Control/Procedure/Operation, timing
@@ -19,10 +20,15 @@ requires it, and both SDKs read the same
 `R2KERNEL_*` environment variables where they apply. See the per-SDK READMEs and
 the documentation's Subsystem SDK Reference.
 
+The Rust SDK is supported since 1.1.0 and follows the same protocol and validation
+rules. Its intended differences to Python are in the documentation's Rust SDK
+Reference.
+
 ## Layout
 - `python/`: Python package and launcher/CLI entry points
 - `cpp/`: C++ SDK and CMake package sources
-- `testdata/parity/`: cases both SDK test suites run to keep their decisions
+- `rust/`: Rust SDK, and the generator for message types
+- `testdata/parity/`: cases every SDK test suite runs to keep their decisions
   identical (manifest and deployment validation, manifest discovery, Control
   handler socket mode, Protocol host authority)
 

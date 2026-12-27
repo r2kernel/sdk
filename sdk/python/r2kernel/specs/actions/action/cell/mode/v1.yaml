@@ -1,0 +1,11 @@
+version: 1
+id: action.cell.mode.v1
+kind: action
+type: state
+description: Request a named operating mode and independently observe the effective cell mode.
+effect: physical
+input: msg.cell.v1/Mode
+observation: msg.cell.v1/Mode
+semantics:
+  target: Update the desired operating mode when the expected revision matches.
+  observed: A transition completes when the controller reports the requested mode.

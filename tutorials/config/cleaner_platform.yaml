@@ -1,0 +1,18 @@
+# Shared by the simulator Apps and the Cleaner executor on the same host.
+drive_lease_ms: 1000
+drive_validity_ms: 500
+scan_range_m: 0.30
+# Allow a full radar sweep plus acquisition latency before switching targets.
+radar_lock_timeout_s: 4.2
+radar_match_radius_m: 0.015
+radar_settle_ms: 200
+radar_pose_tolerance_ms: 350
+learned_match_radius_m: 0.025
+# One full radar sweep plus acquisition latency before the first policy command.
+learned_survey_s: 3.2
+executor_period_ms: 20
+task_poll_ms: 40
+task_timeout_s: 5.0
+# How long an App waits for a lost reply, and for the confirmed end of its work after Stop.
+stop_timeout_s: 2.0
+allow_simulated_disposal: true

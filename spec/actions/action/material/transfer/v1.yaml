@@ -1,0 +1,13 @@
+version: 1
+id: action.material.transfer.v1
+kind: action
+type: task
+description: Move the specified item between two logical station IDs on this platform.
+effect: physical
+input: msg.material.transfer.v1/TransferRequest
+result: msg.material.transfer.v1/TransferResult
+feedback: msg.material.transfer.v1/TransferProgress
+semantics:
+  preconditions: The source holds the requested material and the distinct destination is empty.
+  completion: The source is empty and the destination holds the requested material.
+  cancel: Confirm the stop and identify the material location. Reconcile an uncertain outcome before retry.

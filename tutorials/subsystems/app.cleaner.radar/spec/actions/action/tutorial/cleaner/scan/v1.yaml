@@ -1,0 +1,10 @@
+version: 1
+id: action.tutorial.cleaner.scan.v1
+kind: action
+type: observation
+description: Read the cleaner radar snapshot with detections and their source frame in the perception query JSON format.
+effect: read_only
+observation: msg.core.common.primitive.v1/StringValue
+semantics:
+  source: The perception component tracks objects using simulated radar sectors.
+  freshness: Only detections marked fresh by the tracker are eligible for control.

@@ -409,14 +409,17 @@ std::string json_to_yaml_text(const JsonValue& value) {
     return out;
 }
 
-SubsystemConfig::SubsystemConfig(std::filesystem::path file) : file_(std::move(file)) {}
+SubsystemConfig::SubsystemConfig(std::filesystem::path file, std::filesystem::path packaged)
+    : file_(std::move(file)), packaged_(std::move(packaged)) {}
 
 std::string SubsystemConfig::load() {
     std::lock_guard<std::mutex> lock(mutex_);
     std::error_code error;
-    if (std::filesystem::is_regular_file(file_, error)) {
-        std::ifstream input(file_, std::ios::binary);
-        if (!input) throw std::runtime_error("cannot read subsystem config " + file_.string());
+    const bool is_saved = std::filesystem::is_regular_file(file_, error);
+    if (is_saved || std::filesystem::is_regular_file(packaged_, error)) {
+        const auto& source = is_saved ? file_ : packaged_;
+        std::ifstream input(source, std::ios::binary);
+        if (!input) throw std::runtime_error("cannot read subsystem config " + source.string());
         std::stringstream text;
         text << input.rdbuf();
         JsonValue document = yaml_text_to_json(text.str());
@@ -495,8 +498,18 @@ std::vector<std::string> SubsystemConfig::split_path(const std::string& path) {
     return out;
 }
 
-std::shared_ptr<SubsystemConfig> load_subsystem_config(const std::filesystem::path& user_data_path) {
-    auto config = std::make_shared<SubsystemConfig>(std::filesystem::absolute(user_data_path) / "config");
+DefaultUserData default_user_data() {
+    const std::filesystem::path in_working_directory = "./userdata";
+    const char* runtime = std::getenv("R2KERNEL_PACKAGE_RUNTIME_DIR");
+    if (runtime == nullptr || *runtime == '\0') return {in_working_directory, {}};
+    return {std::filesystem::path(runtime) / "userdata", in_working_directory / "config"};
+}
+
+std::shared_ptr<SubsystemConfig> load_subsystem_config(const std::filesystem::path& user_data_path,
+                                                       const std::filesystem::path& packaged_config) {
+    auto config = std::make_shared<SubsystemConfig>(
+        std::filesystem::absolute(user_data_path) / "config",
+        packaged_config.empty() ? packaged_config : std::filesystem::absolute(packaged_config));
     (void)config->load();
     return config;
 }

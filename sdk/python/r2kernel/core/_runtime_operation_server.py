@@ -10,7 +10,7 @@ import threading
 import uuid
 from typing import Any, Callable, TYPE_CHECKING
 
-from ._runtime_common import OPERATION_EVENT_SIZE, LOG_ID_OPERATION, _OPERATION_TERMINAL_STATES
+from ._runtime_common import OPERATION_EVENT_SIZE, LOG_ID_OPERATION, _OPERATION_TERMINAL_STATES, _json_payload
 from .request_context import (
     OperationContext,
     OperationRecord,
@@ -149,7 +149,8 @@ class _OperationExecutionMixin:
             if record is None:
                 return
             handler = self._operation_handlers.get(record.operation)
-            if record.cancel_requested:
+            if record.cancel_requested or not self._handler_admission.is_open:
+                # Canceled before it ran, or terminate() has begun.
                 record.updated_ts = self.now_ns()
                 should_cancel = True
             else:
@@ -489,7 +490,7 @@ class _OperationExecutionMixin:
             elif isinstance(payload, (bytes, bytearray)):
                 payload_bytes = bytes(payload)
             else:
-                payload_bytes = json.dumps(payload).encode("utf-8")
+                payload_bytes = _json_payload(payload)
                 flags |= _OPERATION_EVENT_FLAG_JSON
             flags |= _OPERATION_EVENT_FLAG_PAYLOAD
         if cancel_requested:

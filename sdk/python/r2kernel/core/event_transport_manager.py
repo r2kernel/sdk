@@ -232,14 +232,15 @@ class EventTransportManager(Loggable):
             return False
 
         try:
-            self._client.publish_event(
+            published = self._client.publish_event(
                 topic=topic,
                 payload=payload,
                 timestamp=timestamp,
                 priority=entry.get("priority", 0),
             )
-            self.logger.debug(LOG_ID_EVENT_MESSAGE, f"Publish {topic}={str(value)}, ts={timestamp}"[:60])
-            return True
+            if published:
+                self.logger.debug(LOG_ID_EVENT_MESSAGE, f"Publish {topic}={str(value)}, ts={timestamp}"[:60])
+            return bool(published)
         except Exception as exc:
             self.logger.error(LOG_ID_EVENT_MESSAGE, f"Failed to publish {topic}: {exc}")
             return False

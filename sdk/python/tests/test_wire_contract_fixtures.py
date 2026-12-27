@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,10 +19,12 @@ from typing import Any
 from r2kernel.core._control_registration import status_refusal
 from r2kernel.core._control_shm_transport import configure_policy_from_registration
 from r2kernel.core._event_registration import registration_retry_reason
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.control_client import _admission_refusal
 from r2kernel.core.r2kernel_client import R2KernelClient
 from r2kernel.core.request_context import RequestContext
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
+from r2kernel.platform import PlatformExecutor
 from r2kernel.wrapper._subsystem_lifecycle import _LifecycleMixin
 
 WIRE_DIR = Path(__file__).resolve().parents[2] / "testdata" / "wire"
@@ -176,7 +179,7 @@ class _Pool:
     def snapshot(self, slot: int, include_payload: bool = True, expected_generation: int | None = None) -> _Snapshot:
         from r2kernel.core.topic_buffer import SEQ_READY
 
-        return _Snapshot(seq=SEQ_READY, timestamp=10 + slot, generation=4 + slot)
+        return _Snapshot(seq=SEQ_READY, timestamp=10 + slot, published_timestamp=10 + slot, generation=4 + slot)
 
 
 def _event_client(core_mode: str) -> Any:
@@ -191,6 +194,7 @@ def _event_client(core_mode: str) -> Any:
     client._topic_handlers = {"scan": lambda *args: None}
     client._subscribe_slots = {}
     client._subscribe_topic_generations = {}
+    client._subscribe_seen = {}
     client._subscription_threads = {}
     client._buffer_pool = _Pool()
     client._event_subscription_worker = lambda key: None
@@ -264,6 +268,21 @@ class LifecycleMessageTest(unittest.TestCase):
         self.assertEqual(subject.requested, [("", "operator request")])
 
 
+class PlatformReleaseMessageTest(unittest.TestCase):
+    def test_the_executor_takes_the_message_control_sends(self) -> None:
+        executor = PlatformExecutor.__new__(PlatformExecutor)
+        executor._release_requests = deque()
+        client = _event_client("rust")
+        client.set_platform_release_handler(executor.request_release)
+        client._process_notify_message(wire("platform-release-notify.json"))
+        [request] = executor._release_requests
+        self.assertEqual({key: request[key] for key in ("task_id", "revision", "reason", "requested_by_uid")},
+                         {"task_id": "task-1", "revision": 3, "reason": "arm checked", "requested_by_uid": 1000})
+        client.set_platform_release_handler(None)  # Any other subsystem ignores it.
+        client._process_notify_message(wire("platform-release-notify.json"))
+        self.assertEqual(len(executor._release_requests), 1)
+
+
 def _runtime() -> SubsystemRuntime:
     runtime = SubsystemRuntime.__new__(SubsystemRuntime)
     runtime._subsystem_name = "component.wire_fixture"
@@ -274,6 +293,7 @@ def _runtime() -> SubsystemRuntime:
     runtime._operation_contracts = {}
     runtime._procedure_contracts = {}
     runtime._operation_server_enabled = True
+    runtime._handler_admission = HandlerAdmission()
     runtime._extract_request_context = lambda **kwargs: (
         kwargs["payload"],
         RequestContext(kind=kwargs["kind"], name=kwargs["name"], topic=kwargs["topic"],

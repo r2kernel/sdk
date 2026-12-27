@@ -18,6 +18,7 @@ from radar_app import RadarCleanerApp  # noqa: E402
 def app_probe() -> RadarCleanerApp:
     probe = RadarCleanerApp.__new__(RadarCleanerApp)
     probe._stop_loop = threading.Event()
+    probe._status_lock = threading.RLock()
     probe._targets = Mock()
     probe._set_status = Mock()
     probe._publish_status = Mock()

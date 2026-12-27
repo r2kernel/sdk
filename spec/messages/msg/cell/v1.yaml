@@ -1,0 +1,20 @@
+version: 1
+id: msg.cell.v1
+kind: message_set
+description: Operating mode and workpiece observations for automation cells.
+messages:
+  WorkpiecePresence:
+    description: Latest observation at one station.
+    fields:
+    - name: station
+      type: string
+      description: Logical station identifier on this platform.
+    - name: material_id
+      type: string
+      description: Tracked item identifier. An empty string means that the station was measured as empty. When the station cannot be measured, the observation fails instead.
+  Mode:
+    description: Desired or effective operating mode of a cell.
+    fields:
+    - name: mode
+      type: string
+      description: Operating mode name supported by the cell controller.

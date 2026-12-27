@@ -202,6 +202,7 @@ def navigation_command(
     yaw_tolerance: float,
     max_linear: float,
     max_angular: float,
+    reverse: bool = False,
 ) -> dict[str, float | bool]:
     current_x, current_y, current_yaw = current
     target_x, target_y, target_yaw = target
@@ -210,13 +211,15 @@ def navigation_command(
     distance = math.hypot(dx, dy)
     if distance > position_tolerance:
         path_yaw = math.atan2(dy, dx)
+        if reverse:
+            path_yaw = wrap_angle(path_yaw + math.pi)
         heading_error = wrap_angle(path_yaw - current_yaw)
         linear_scale = max(0.0, 1.0 - abs(heading_error) / (math.pi / 2.0))
         linear = min(max_linear, max(0.10, distance * 2.4)) * linear_scale
         angular = max(-max_angular, min(max_angular, heading_error * 2.8))
         return {
             "reached": False,
-            "linear": linear,
+            "linear": -linear if reverse else linear,
             "angular": angular,
             "remaining_distance": distance,
             "heading_error": heading_error,

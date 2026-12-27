@@ -24,6 +24,8 @@ parts:
     kind: planar_localizer
   navigation:
     kind: planar_goal_navigator
+  platform:
+    kind: cleaner_action_executor
   device_bus:
     kind: simulated_device_bus
   arena:
@@ -74,3 +76,7 @@ slots:
     role: component
     part: navigation
     contract: component.navigation.v1
+  platform_executor:
+    role: component
+    part: platform
+    contract: component.platform_executor.v1

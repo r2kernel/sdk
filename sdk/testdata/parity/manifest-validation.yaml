@@ -1,7 +1,8 @@
 # Subsystem, robot and application manifest validation cases shared by the
-# Python and C++ SDKs (deployment-validation.yaml holds the deployment cases).
-# Read by sdk/python/tests/test_sdk_parity_cases.py and
-# sdk/cpp/tests/sdk_parity_cases_test.cpp; the backend package validation runs
+# Python, C++ and Rust SDKs (deployment-validation.yaml holds the deployment cases).
+# Read by sdk/python/tests/test_sdk_parity_cases.py,
+# sdk/cpp/tests/sdk_parity_cases_test.cpp and
+# sdk/rust/src/manifest/parity_tests.rs, which also states the number of cases; the backend package validation runs
 # the cases that state the core's decision (`core`).
 #
 # Each case writes `files` (relative path -> text) into an empty directory and

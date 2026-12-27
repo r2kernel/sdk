@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { radarDetectionWorldPoint, radarSensorPose, visibleScanRange } from '../frontend/scan_visualization.mjs';
+import { projectRadarPose, radarDetectionWorldPoint, radarSensorPose, visibleScanRange } from '../frontend/scan_visualization.mjs';
 
 
 test('uses the runtime scan range for the visible sensor radius', () => {
@@ -31,4 +31,24 @@ test('renders radar beams from the declared sensor pose rather than the body ori
 
 test('rejects a radar scan without an explicit sensor pose', () => {
   assert.throws(() => radarSensorPose({ mode: 'radar' }), /sensor_pose/);
+});
+
+test('keeps the radar centered on a moving robot and preserves the mounting yaw', () => {
+  const robot = { x: 0.5, y: 0.5, heading: 0 };
+  const sensor = { ...robot, heading: Math.PI / 12 };
+  const projected = { x: 0.5432, y: 0.4784, heading: Math.PI / 10 };
+  const pose = projectRadarPose(sensor, robot, projected);
+  assert.equal(pose.x, projected.x);
+  assert.equal(pose.y, projected.y);
+  assert.equal(pose.heading, projected.heading + Math.PI / 12);
+});
+
+test('rotates a nonzero radar mount offset with the projected body', () => {
+  const robot = { x: 0.5, y: 0.5, heading: Math.PI / 2 };
+  const sensor = { x: 0.48, y: 0.58, heading: Math.PI / 2 };
+  const projected = { x: 0.6, y: 0.4, heading: Math.PI };
+  const pose = projectRadarPose(sensor, robot, projected);
+  assert.ok(Math.abs(pose.x - 0.52) < 1e-12);
+  assert.ok(Math.abs(pose.y - 0.38) < 1e-12);
+  assert.equal(pose.heading, Math.PI);
 });

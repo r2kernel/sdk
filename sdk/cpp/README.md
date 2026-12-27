@@ -61,6 +61,40 @@ Control servers started with `start_control_server(handler)` count as
 hosted control surfaces for contract conformance when topic-level typed
 metadata is not registered.
 
+## Platform tasks
+
+For an App with a bound `api.platform.v1` requirement, include
+`r2kernel/wrapper/platform_task_client.hpp`. Each client verifies one required
+Task against the signed catalog. It checks the Action definition hash and
+prepared input, progress and result fingerprints before accepting submissions.
+
+```cpp
+using r2kernel::wrapper::PlatformTaskClient;
+PlatformTaskClient client(
+    {"cell", "operator-key", saved_ledger_id},
+    PlatformTaskClient::material_transfer(),
+    PlatformTaskClient::bound(app, "platform"),
+    sign_hmac_sha256_hex, fresh_nonce_hex, [&app] { return app.now_ns(); });
+
+save_ledger_and_key(client.ledger_id(), request_key);
+auto accepted = client.submit_transfer(request_key, "M1", "S1", "S2");
+auto current = client.get_task(request_key);
+```
+
+Supply an HMAC-SHA256 signer for the configured key. The signer receives the
+complete byte frame and returns 64 lowercase hex digits. The nonce callback
+returns 32 fresh lowercase hex digits from a secure random source per request.
+Set the initial ledger ID to an empty string for discovery. Persist the pinned
+ID and request key before dispatch and reuse them for recovery. A signed
+`not_found` returns `std::nullopt`. Authentication failures, transport failures
+and domain refusals throw. After an ambiguous outcome, look up the original
+request key on the same ledger before deciding whether to retry.
+
+For other Tasks, supply the approved `Contract`, its `SchemaContext` and native
+input nodes to `submit_task`. The default inner and outer payload limits are
+8192 and 16384 bytes, with 3000 ms per request. Use one client per calling
+thread. The adapter supports discovery, submission and lookup by request key.
+
 ## Lifecycle and Event registration
 
 Initialization, start and requested lifecycle transitions are serialized.
@@ -92,13 +126,22 @@ transport or callback threads.
 `terminate()` closes Operation admission and ends running Operations as the
 Python `stop_operation_server()` does: they get 1 s to finish, then each
 unfinished Operation is asked to cancel and a `cancel_requested` state event is
-published for it. `terminate()` then waits for admitted Operation workers to
-exit before `on_terminate()` and Event transport shutdown. A handler still
-running after its Operation finished also sees `is_cancel_requested()`, but
-the finished Operation keeps its state. `stop_operation_server()` follows the
-same steps (1 s, cancel requests, then up to 0.25 s more) without waiting for
-workers. A handler that does not return can therefore block termination
-indefinitely; it should observe `OperationContext::is_cancel_requested()`.
+published for it. Their handlers get another 0.5 s to return. Then
+`on_terminate()` runs in any case, possibly beside a handler that has not
+returned. A request to start an Operation that is not answered yet, for example
+because Control hangs, does not delay the hook longer either: it is refused with
+`unavailable` and its handler never starts. A handler still running after its
+Operation finished also sees `is_cancel_requested()`, but the finished Operation
+keeps its state. `stop_operation_server()` follows the same steps (1 s, cancel
+requests, then up to 0.25 s more) without waiting for workers. A Control or
+Procedure handler that does not return delays `on_terminate()` by 1 s at most.
+
+After the hook, `terminate()` waits without a limit for every handler that still
+runs, and stops the Event transport after the last Operation handler. A handler
+that does not return therefore keeps `terminate()` from returning, but not
+`on_terminate()` from running. An Operation handler should observe
+`OperationContext::is_cancel_requested()`.
+
 Direct `terminate()` from a worker or synchronous Operation admission callback
 on the same Subsystem is refused and logged. Do not make a handler wait for a
 thread terminating that Subsystem.
@@ -469,7 +512,10 @@ as JSON text, and `spatial_status_payload()` the reported transforms.
 `config_data()`, `config_get(path, default_json)`, `config_set(value_json,
 path, save)`, `config_reload()` and `config_save()` read and write
 `<user_data_path>/config`, the YAML file of the Python SDK, created as `{}` at
-construction when missing. Values are JSON text. A string path is dotted or
+construction when missing. Without `user_data_path` the folder is `userdata` in
+`R2KERNEL_PACKAGE_RUNTIME_DIR`, which Control sets for a package, else
+`./userdata`; a package's own `./userdata/config` is then read until the program
+saves. Values are JSON text. A string path is dotted or
 slash-delimited; a `std::vector<std::string>` names literal keys. Scalars are
 typed as PyYAML reads them (YAML 1.1) and the file is written in the Python
 layout, so both SDKs read each other's file back to the same values

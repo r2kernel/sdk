@@ -15,6 +15,9 @@ SUBSYSTEM_ROLES = ("app", "component", "gateway", "compound")
 ROBOT_PLATFORM_ROLES = ("component", "gateway", "compound")
 DEPLOYMENT_LAUNCH_MODES = ("managed", "external", "federated")
 INTERFACE_VISIBILITIES = ("public", "internal")
+# Set by the deployment loader on an interface whose public contract this
+# process does not know. Never written in a manifest and never bindable.
+UNRESOLVED_VISIBILITY = "unresolved"
 SPATIAL_PARTICIPATION = ("none", "required")
 SPATIAL_PORT_DIRECTIONS = ("import", "export")
 
@@ -23,11 +26,12 @@ SPATIAL_PORT_DIRECTIONS = ("import", "export")
 class InterfaceDeclaration:
     name: str
     contract: str
-    visibility: str = "public"
+    visibility: str = "public"  # public or internal; see UNRESOLVED_VISIBILITY
     required: bool = True
     cardinality: str = "one"
     labels: dict[str, str] = field(default_factory=dict)
     endpoints: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    actions: dict[str, tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,14 @@ class SubsystemManifest:
     requires: dict[str, InterfaceDeclaration] = field(default_factory=dict)
     exports: dict[str, ExportDeclaration] = field(default_factory=dict)
     spatial: SpatialDeclaration = field(default_factory=SpatialDeclaration)
+    platform_catalog: dict[str, dict[str, Any]] = field(default_factory=dict)
+    action_hashes: dict[str, str] = field(default_factory=dict)
+    action_layout_hashes: dict[str, str] = field(default_factory=dict)
+    unresolved_actions: tuple[str, ...] = ()  # Named by a deployed subsystem, unknown to this process.
+
+    @property
+    def action_requirements(self) -> dict[str, dict[str, tuple[str, ...]]]:
+        return {name: entry.actions for name, entry in self.requires.items() if entry.actions is not None}
 
     @property
     def declared_components(self) -> tuple[str, ...]:
@@ -167,7 +179,22 @@ class DeploymentManifest:
             if required.required:
                 raise ManifestError(f"Required binding is missing: {source.format()}")
             raise ManifestError(f"Optional binding is not configured: {source.format()}")
-        return self._resolve_target(source, required, target, export_path=())
+        resolved = self._resolve_target(source, required, target, export_path=())
+        actions = required.actions
+        if actions is not None:
+            provider = self.subsystems[resolved.target_subsystem]
+            for name in actions["required"]:
+                for side in (consumer_manifest, provider):
+                    if name in side.unresolved_actions:
+                        raise ManifestError(
+                            f"{source.format()}: this process does not know required Action {name} of {side.name}")
+                if name not in provider.platform_catalog:
+                    raise ManifestError(f"{source.format()}: {provider.name} lacks required Action {name}")
+                if consumer_manifest.action_hashes[name] != provider.action_hashes[name]:
+                    raise ManifestError(f"{source.format()}: {provider.name} has an incompatible definition of {name}")
+                if consumer_manifest.action_layout_hashes[name] != provider.action_layout_hashes[name]:
+                    raise ManifestError(f"{source.format()}: {provider.name} has an incompatible payload for {name}")
+        return resolved
 
     def _resolve_target(
         self,
@@ -178,6 +205,7 @@ class DeploymentManifest:
         export_path: tuple[str, ...],
     ) -> BoundInterface:
         target_ref = target.format()
+        _reject_unresolved(required, f"requires.{source.interface}")
         if target_ref in export_path:
             chain = " -> ".join((*export_path, target_ref))
             raise ManifestError(f"Export binding cycle: {chain}")
@@ -208,6 +236,8 @@ class DeploymentManifest:
         declaration = provided or exported
         if declaration is None:
             raise ManifestError(f"Binding target does not provide or export interface: {target.format()}")
+        if provided is not None:
+            _reject_unresolved(provided, f"provides.{target.interface}")
         if (
             consumer_manifest is not None
             and consumer_manifest.role == "app"
@@ -322,6 +352,19 @@ class RuntimeManifestIssue:
     endpoint_kind: str
     endpoint: str
     message: str
+
+
+def _unknown_public_contract(field_name: str, contract: str) -> ManifestError:
+    return ManifestError(
+        f"{field_name} uses unknown public contract {contract!r}; "
+        "public subsystem interfaces must reference a R2Kernel spec contract "
+        "(component.* or api.*). Use visibility: internal for private/tutorial wiring."
+    )
+
+
+def _reject_unresolved(declaration: InterfaceDeclaration, field_name: str) -> None:
+    if declaration.visibility == UNRESOLVED_VISIBILITY:
+        raise _unknown_public_contract(field_name, declaration.contract)
 
 
 def _unique(values: Iterable[str]) -> list[str]:

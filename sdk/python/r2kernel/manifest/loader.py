@@ -23,8 +23,12 @@ from .model import (
     RobotPlatformManifest,
     ApplicationManifest,
     RuntimeManifestIssue,
+    UNRESOLVED_VISIBILITY,
+    _reject_unresolved,
     _unique,
+    _unknown_public_contract,
 )
+from ._actions import SubsystemLoader, attach_action_contracts
 from ._fields import _load_yaml_mapping, _string_mapping, _mapping, _nested_mapping, _string_tuple
 from ._spatial import (
     ProvidedFramePort,
@@ -50,6 +54,20 @@ from ._platform import (
 
 
 def load_subsystem_manifest(path: str | Path, *, package_root: Path | None = None) -> SubsystemManifest:
+    return _load_package_subsystem_manifest(path, package_root)
+
+
+def _load_package_subsystem_manifest(
+    path: str | Path, package_root: Path | None = None, *, deployed: bool = False
+) -> SubsystemManifest:
+    """The manifest at path, read with the contract roots of its package.
+
+    deployed: a deployment lists the subsystem. Its package, and so the
+    contracts only that package carries, may not be readable here. An unknown
+    public contract then marks a provided interface or an optional requirement
+    as unresolved, and only a binding to it fails. The same holds for an
+    unknown Action.
+    """
     manifest_path = Path(path).expanduser().resolve()
     roots = _subsystem_package_spec_roots(manifest_path, package_root)
     try:
@@ -57,7 +75,7 @@ def load_subsystem_manifest(path: str | Path, *, package_root: Path | None = Non
     except ContractSpecError as exc:
         raise ManifestError(str(exc)) from exc
     with _package_spec_scope(roots):
-        return _load_subsystem_manifest(manifest_path)
+        return _load_subsystem_manifest(manifest_path, deployed=deployed)
 
 
 def provided_frame_ports(
@@ -95,8 +113,8 @@ def _package_spec_scope(roots: tuple[Path, ...]):
         yield
 
 
-def _load_subsystem_manifest(manifest_path: Path) -> SubsystemManifest:
-    document = _load_yaml_mapping(manifest_path, "subsystem manifest")
+def _load_subsystem_manifest(manifest_path: Path, *, deployed: bool) -> SubsystemManifest:
+    document = _load_yaml_mapping(manifest_path, "subsystem manifest", loader=SubsystemLoader)
     kind = str(document.get("kind") or "").strip()
     if kind != "r2kernel.subsystem":
         raise ManifestError(f"Subsystem manifest kind must be 'r2kernel.subsystem': {manifest_path}")
@@ -115,8 +133,10 @@ def _load_subsystem_manifest(manifest_path: Path) -> SubsystemManifest:
             f"Subsystem {name} has unsupported role {role!r}; "
             f"expected one of {', '.join(SUBSYSTEM_ROLES)}"
         )
-    requires = _parse_interface_declarations(document.get("requires"), section="requires", default_required=True)
-    provides = _parse_interface_declarations(document.get("provides"), section="provides", default_required=True)
+    requires, provides = (
+        _parse_interface_declarations(document.get(section), section=section, default_required=True, deployed=deployed)
+        for section in ("requires", "provides")
+    )
     exports = _parse_export_declarations(
         document.get("exports"),
         role=role,
@@ -142,7 +162,7 @@ def _load_subsystem_manifest(manifest_path: Path) -> SubsystemManifest:
     _validate_role_endpoint_policy(manifest)
     _validate_subsystem_spatial_conformance(manifest)
     _provided_frame_ports(manifest)
-    return manifest
+    return attach_action_contracts(manifest, document, deployed=deployed)
 
 
 def load_robot_platform_manifest(path: str | Path) -> RobotPlatformManifest:
@@ -177,12 +197,16 @@ def load_robot_platform_manifest(path: str | Path) -> RobotPlatformManifest:
 
 
 def load_application_manifest(path: str | Path) -> ApplicationManifest:
+    return _load_application_manifest(path)
+
+
+def _load_application_manifest(path: str | Path, *, deployed: bool = False) -> ApplicationManifest:
     manifest_path = Path(path).expanduser().resolve()
     document = _load_yaml_mapping(manifest_path, "application manifest")
     kind = str(document.get("kind") or "").strip()
     version = int(document.get("version") or 1)
     if kind == "r2kernel.subsystem":
-        subsystem_manifest = load_subsystem_manifest(manifest_path)
+        subsystem_manifest = _load_package_subsystem_manifest(manifest_path, deployed=deployed)
         if subsystem_manifest.role != "app":
             raise ManifestError(
                 f"Application subsystem manifest {manifest_path} has role {subsystem_manifest.role!r}; "
@@ -227,7 +251,9 @@ def load_deployment_manifest(path: str | Path) -> DeploymentManifest:
     subsystems: dict[str, SubsystemManifest] = {}
     for subsystem_name, entry in subsystems_doc.items():
         manifest_ref = _subsystem_manifest_ref(entry)
-        subsystem_manifest = load_subsystem_manifest((manifest_path.parent / manifest_ref).resolve())
+        subsystem_manifest = _load_package_subsystem_manifest(
+            (manifest_path.parent / manifest_ref).resolve(), deployed=True
+        )
         declared_name = str(subsystem_name or "").strip()
         if not declared_name:
             raise ManifestError(f"Deployment subsystem key is empty: {manifest_path}")
@@ -269,6 +295,24 @@ def load_deployment_manifest(path: str | Path) -> DeploymentManifest:
         validate_required_bindings_for_subsystem(subsystem, manifest)
     _validate_deployment_spatial_topology(manifest)
     return manifest
+
+
+def _unresolved_interface_warnings(deployment: DeploymentManifest) -> tuple[str, ...]:
+    """One line for each interface and each Action the deployment loader left unresolved."""
+    warnings = []
+    for name, subsystem in sorted(deployment.subsystems.items()):
+        for section, interfaces in (("provides", subsystem.provides), ("requires", subsystem.requires)):
+            warnings.extend(
+                f"Deployment subsystem {name}: {section}.{interface_name} uses contract {declaration.contract!r}, "
+                "which this process does not know; nothing is bound to it, so it is ignored"
+                for interface_name, declaration in sorted(interfaces.items())
+                if declaration.visibility == UNRESOLVED_VISIBILITY
+            )
+        warnings.extend(
+            f"Deployment subsystem {name}: this process does not know Action {action_id!r}, so it is ignored"
+            for action_id in subsystem.unresolved_actions
+        )
+    return tuple(warnings)
 
 
 def validate_required_bindings_for_subsystem(subsystem: SubsystemManifest, deployment: DeploymentManifest) -> tuple[BoundInterface, ...]:
@@ -452,7 +496,9 @@ def _interface_declaration_status(declaration: InterfaceDeclaration) -> dict[str
     return payload
 
 
-def _parse_interface_declarations(value: Any, *, section: str, default_required: bool) -> dict[str, InterfaceDeclaration]:
+def _parse_interface_declarations(
+    value: Any, *, section: str, default_required: bool, deployed: bool
+) -> dict[str, InterfaceDeclaration]:
     if value is None:
         return {}
     if not isinstance(value, dict):
@@ -467,11 +513,14 @@ def _parse_interface_declarations(value: Any, *, section: str, default_required:
             raw,
             section=section,
             default_required=default_required,
+            deployed=deployed,
         )
     return declarations
 
 
-def _parse_interface_declaration(name: str, raw: Any, *, section: str, default_required: bool) -> InterfaceDeclaration:
+def _parse_interface_declaration(
+    name: str, raw: Any, *, section: str, default_required: bool, deployed: bool
+) -> InterfaceDeclaration:
     if isinstance(raw, str):
         contract = raw.strip()
         raw_mapping: dict[str, Any] = {}
@@ -487,6 +536,18 @@ def _parse_interface_declaration(name: str, raw: Any, *, section: str, default_r
         raise ManifestError(f"{section}.{name} must be a contract string or mapping")
     if not contract:
         raise ManifestError(f"{section}.{name} is missing contract")
+    actions = None
+    if section == "requires" and contract == "api.platform.v1":
+        from r2kernel.platform.catalog import parse_action_requirements
+
+        if "required" in raw_mapping and not isinstance(raw_mapping["required"], bool):
+            raise ManifestError(f"{section}.{name}.required must be a boolean")
+        try:
+            actions = parse_action_requirements(raw_mapping.get("actions"), field=f"{section}.{name}.actions")
+        except ContractSpecError as exc:
+            raise ManifestError(str(exc)) from exc
+    elif "actions" in raw_mapping:
+        raise ManifestError(f"{section}.{name}.actions is only valid on an api.platform.v1 requirement")
     _reject_capability_contract(contract, context=f"{section}.{name} contract")
     visibility = str(raw_mapping.get("visibility") or "public").strip() or "public"
     if visibility not in INTERFACE_VISIBILITIES:
@@ -494,12 +555,12 @@ def _parse_interface_declaration(name: str, raw: Any, *, section: str, default_r
             f"{section}.{name} has unsupported visibility {visibility!r}; "
             f"expected one of {', '.join(INTERFACE_VISIBILITIES)}"
         )
-    if visibility == "public" and not _is_known_public_contract(contract):
-        raise ManifestError(
-            f"{section}.{name} uses unknown public contract {contract!r}; "
-            "public subsystem interfaces must reference a R2Kernel spec contract "
-            "(component.* or api.*). Use visibility: internal for private/tutorial wiring."
-        )
+    required = bool(raw_mapping.get("required", default_required))
+    unresolved = visibility == "public" and not _is_known_public_contract(contract)
+    if unresolved and not (
+        deployed and contract.startswith(("api.", "component.")) and (section == "provides" or not required)
+    ):
+        raise _unknown_public_contract(f"{section}.{name}", contract)
     labels = _string_mapping(raw_mapping.get("labels") or {}, field_name=f"{section}.{name}.labels")
     endpoints = _endpoint_mapping(raw_mapping.get("endpoints") or {}, field_name=f"{section}.{name}.endpoints")
     if visibility == "public" and endpoints:
@@ -510,11 +571,12 @@ def _parse_interface_declaration(name: str, raw: Any, *, section: str, default_r
     return InterfaceDeclaration(
         name=name,
         contract=contract,
-        visibility=visibility,
-        required=bool(raw_mapping.get("required", default_required)),
+        visibility=UNRESOLVED_VISIBILITY if unresolved else visibility,
+        required=required,
         cardinality=str(raw_mapping.get("cardinality") or "one").strip(),
         labels=labels,
         endpoints=endpoints,
+        actions=actions,
     )
 
 
@@ -536,6 +598,8 @@ def _parse_export_declarations(
         name = str(raw_name or "").strip()
         if not name or not isinstance(raw, dict):
             raise ManifestError(f"exports contains an invalid declaration: {manifest_path}")
+        if "actions" in raw:
+            raise ManifestError(f"exports.{name}.actions is only valid on an api.platform.v1 requirement")
         contract = str(raw.get("contract") or "").strip()
         _reject_capability_contract(contract, context=f"exports.{name} contract")
         if not contract.startswith("api.") or not _is_known_public_contract(contract):
@@ -551,6 +615,7 @@ def _parse_export_declarations(
             raise ManifestError(
                 f"exports.{name}.from.requirement references unknown requirement {requirement!r}"
             )
+        _reject_unresolved(required, f"requires.{requirement}")
         if required.visibility != "public" or not required.contract.startswith("component."):
             raise ManifestError(
                 f"exports.{name} must project a public component.* requirement, got {required.contract}"
@@ -630,7 +695,7 @@ def _parse_deployment_instance(manifest_path: Path, name: str, value: Any) -> De
     params = _string_mapping(value.get("params") or {}, field_name=f"instances.{name}.params")
     return DeploymentInstance(
         name=name,
-        manifest=load_subsystem_manifest(subsystem_manifest_path, package_root=package_path),
+        manifest=_load_package_subsystem_manifest(subsystem_manifest_path, package_path, deployed=True),
         package=package_path,
         slots=slots,
         launch=launch,
@@ -684,7 +749,7 @@ def _load_optional_application_manifest(manifest_path: Path, value: Any) -> Appl
     ref = _optional_manifest_ref(value, field_name="deployment.application")
     if ref is None:
         return None
-    return load_application_manifest((manifest_path.parent / ref).resolve())
+    return _load_application_manifest((manifest_path.parent / ref).resolve(), deployed=True)
 
 
 def _optional_manifest_ref(value: Any, *, field_name: str) -> Path | None:

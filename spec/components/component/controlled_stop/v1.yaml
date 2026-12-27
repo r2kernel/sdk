@@ -1,0 +1,9 @@
+version: 1
+id: component.controlled_stop.v1
+kind: component
+name: Controlled Stop
+description: Standard component contract for a controller that can be brought to a confirmed rest.
+conformance_apis:
+  - api.motion.controlled_stop.v1
+spatial:
+  participation: none

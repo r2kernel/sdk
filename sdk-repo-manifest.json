@@ -1,20 +1,22 @@
 {
   "component_versions": {
-    "cpp_sdk": "1.0.2",
-    "cpp_sdk_cmake": "1.0.2",
-    "python_sdk": "1.0.2"
+    "cpp_sdk": "1.1.0",
+    "cpp_sdk_cmake": "1.1.0",
+    "python_sdk": "1.1.0",
+    "rust_sdk": "1.1.0"
   },
   "included_sdks": [
     "python",
-    "cpp"
+    "cpp",
+    "rust"
   ],
   "included_source": [
     "tutorials",
     "tools/qa/fixtures",
     "spec"
   ],
-  "release_tag": "v1.0.2",
-  "release_version": "1.0.2",
+  "release_tag": "v1.1.0",
+  "release_version": "1.1.0",
   "runtime_core_delivery": "installer-binary",
   "runtime_core_headers": "runtime/core/include",
   "schema_version": 1

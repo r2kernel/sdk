@@ -222,6 +222,21 @@ class ControlRestartTests(FakeControlCase):
         self.runtime.send_heartbeat_once()
         self.assertEqual(self.control.requests_since(mark), [])
 
+    def test_shutdown_while_heartbeat_waits_for_status_does_not_reregister(self) -> None:
+        self.runtime.start_heartbeat(state_getter=lambda: "Running")
+        self.runtime.stop_heartbeat()
+
+        def shutdown(_payload):
+            self.runtime.inform_subsystem_down()
+            return MISSING_REGISTRATION
+
+        with patch.object(self.runtime, "_send_status", side_effect=shutdown), \
+                patch.object(self.runtime, "_register_again") as reregister:
+            self.runtime.send_heartbeat_once()
+        self.assertTrue(self.runtime._client.down_reported)
+        self.assertFalse(self.runtime._registration_keeper.registration_lost)
+        reregister.assert_not_called()
+
 
 class LifecycleStatusTests(FakeControlCase):
     """fault()/degrade() status updates never wait behind a re-registration."""
@@ -255,6 +270,25 @@ class LifecycleStatusTests(FakeControlCase):
         self.assertTrue(self._wait_for(lambda: any(
             r["cmd"] == "update_subsystem_status" and r["param"].get("lifecycle") == "Faulted"
             for r in self.control.requests_since(mark)), 6.0), self.logger.records)
+
+    def test_a_state_change_during_a_heartbeat_does_not_wait_for_the_next_one(self) -> None:
+        state = ["Running"]
+        self.runtime.start_heartbeat(state_getter=lambda: state[0])
+        self.runtime.stop_heartbeat()
+        build, mark = self.runtime._heartbeat_status_payload, self.control.request_count()
+
+        def change_while_building(getter, **options):
+            payload = build(getter, **options)
+            if state[0] == "Running":
+                state[0] = "Faulted"
+                self.runtime.send_lifecycle_status()  # As fault() on another thread.
+            return payload
+
+        with patch.object(self.runtime, "_heartbeat_status_payload", side_effect=change_while_building):
+            self.runtime.send_heartbeat_once()
+        sent = [r["param"].get("lifecycle") for r in self.control.requests_since(mark)
+                if r["cmd"] == "update_subsystem_status"]
+        self.assertEqual(sent, ["Running", "Faulted"])
 
     def test_refused_lifecycle_status_is_logged_and_left_to_the_heartbeat(self) -> None:
         self.runtime.start_heartbeat(state_getter=lambda: "Degraded")

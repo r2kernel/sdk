@@ -2,35 +2,24 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from typing import Any
 
-from common import (
-    APP_STATUS_TOPIC,
-    WORLD_EVENT_SIZE,
-    clamp,
-    decode_json_text,
-    encode_json_text,
-    extract_payload,
-    json_payload,
-    response_ok,
+from cleaner_contract import (
+    ANGULAR_SCALE, ARM, DISPOSE, DRIVE, GRIPPER, LINEAR_SCALE, NAVIGATE,
+    PLATFORM_ID, SCAN, app_key, load_settings,
 )
+from common import APP_STATUS_TOPIC, WORLD_EVENT_SIZE, clamp, decode_json_text, json_payload
+from r2kernel.platform import PlatformClient, PlatformError
 from r2kernel.wrapper.subsystem import AppSubsystem
-from standard_types import (
-    APP_STATUS,
-    BOOL,
-    COMMAND_ACK,
-    EMPTY,
-    JSON_TEXT,
-    MOVE_J_ARGS,
-    NAVIGATE_TO_POSE_REQUEST,
-    STOP_REQUEST,
-    VELOCITY_COMMAND,
-)
+from standard_types import APP_STATUS, EMPTY, twist
 
 
-API_RESULT = "msg.core.common.result.v1/Result"
 APP_STATUS_EVENT_MAX_BYTES = 896
+RUNNING = frozenset({"queued", "running"})
+# The Executor may have accepted the request: its reply is lost, or it cannot write its ledger.
+UNKNOWN_OUTCOME = {"transport_error", "unavailable"}
 
 
 class RadarObserver:
@@ -101,30 +90,6 @@ class RadarObserver:
         return {**sample, "detections": detections}
 
 
-class _BoundApi:
-    """Small tutorial-side facade over a declared required API binding."""
-
-    def __init__(self, subsystem: AppSubsystem, binding: str) -> None:
-        self._subsystem = subsystem
-        self._binding = binding
-
-    def procedure(self, name: str, params: Any = None, **kwargs: Any) -> dict[str, Any]:
-        return self._subsystem.call_bound_procedure(
-            binding=self._binding,
-            procedure=name,
-            params=params,
-            **kwargs,
-        )
-
-    def operation(self, name: str, params: Any = None, **kwargs: Any) -> str | dict[str, Any]:
-        return self._subsystem.start_bound_operation(
-            binding=self._binding,
-            operation=name,
-            params=params,
-            **kwargs,
-        )
-
-
 class CleanerApplicationBase(AppSubsystem):
     def __init__(
         self,
@@ -153,43 +118,28 @@ class CleanerApplicationBase(AppSubsystem):
         self._last_action = "boot"
         self._last_result: dict[str, Any] = {}
         self._active = False
-        self._body_motion = (
-            self._require_api("body_motion")
-            if "body_motion" in self.subsystem_manifest.requires
-            else None
-        )
-        self._navigation = (
-            self._require_api("navigation")
-            if "navigation" in self.subsystem_manifest.requires
-            else None
-        )
-        self._active_navigation_operation_id = ""
-        self._trash_disposal = (
-            self._require_api("trash_disposal")
-            if "trash_disposal" in self.subsystem_manifest.requires
-            else None
-        )
-        self._manipulation = (
-            self._require_api("manipulation")
-            if "manipulation" in self.subsystem_manifest.requires
-            else None
-        )
-        self._gripper = (
-            self._require_api("gripper")
-            if "gripper" in self.subsystem_manifest.requires
-            else None
-        )
-        self._perception = (
-            self._require_api("perception")
-            if "perception" in self.subsystem_manifest.requires
-            else None
-        )
+        self._settings = load_settings()
+        self._platform_lock = threading.RLock()
+        self._client: PlatformClient | None = None
+        self._lease: dict | None = None
+        # Request keys of tasks whose end is not known. Stop has to end every one of them.
+        self._open_tasks: set[str] = set()
+        self._stopped_at = 0.0
 
-    def _require_api(self, binding: str) -> _BoundApi:
-        self.resolve_binding(binding)
-        return _BoundApi(self, binding)
+    @property
+    def platform(self) -> PlatformClient:
+        # Control can finish binding after initialization. Discover on first use.
+        with self._platform_lock:
+            if self._client is None:
+                self._client = PlatformClient.from_subsystem(
+                    self, "platform", platform_id=PLATFORM_ID, key_id=self.name, secret=app_key(self.name),
+                )
+            return self._client
 
     def on_initialize(self) -> bool:
+        self._client = None
+        self._lease = None
+        self._open_tasks.clear()
         self.register_event_publish(topic=APP_STATUS_TOPIC, type="bytes", size=WORLD_EVENT_SIZE, priority=5, queue_depth=4)
         self.register_procedure("status", self._procedure_status, request_type=EMPTY, response_type=APP_STATUS)
         return True
@@ -205,27 +155,30 @@ class CleanerApplicationBase(AppSubsystem):
     def on_terminate(self) -> bool:
         if self._observer:
             self._observer.stop()
+        stopped = self._safe_stop_drive()
         self.stop_procedure_server()
         self.stop_event_transport()
-        return True
+        return stopped
+
+    def _end_operation(self, action: str) -> bool:
+        """False without a confirmed stop. The App then stays reachable, so that Stop can be tried again."""
+        stopped = self._safe_stop_drive()
+        if stopped:
+            if self._observer:
+                self._observer.stop()
+            self.stop_procedure_server()
+            self._set_status(action=f"{self._mode}.{action}", active=False)
+        self._publish_status(reason=f"{self._mode}.{action}")
+        return stopped
 
     def on_reset(self) -> bool:
-        self._safe_stop_drive()
-        if self._observer:
-            self._observer.stop()
-        self.stop_procedure_server()
-        self._set_status(action=f"{self._mode}.reset", active=False)
-        self._publish_status(reason=f"{self._mode}.reset")
-        return True
+        return self._end_operation("reset")
 
     def on_pause(self) -> bool:
-        self._safe_stop_drive()
-        if self._observer:
-            self._observer.stop()
-        self.stop_procedure_server()
-        self._set_status(action=f"{self._mode}.pause", active=False)
-        self._publish_status(reason=f"{self._mode}.pause")
-        return True
+        return self._end_operation("pause")
+
+    def on_stop(self) -> bool:
+        return self._end_operation("stop")
 
     def on_resume(self) -> bool:
         self.start_event_transport()
@@ -234,15 +187,6 @@ class CleanerApplicationBase(AppSubsystem):
         self._publish_status(reason=f"{self._mode}.resume")
         if self._observer:
             self._observer.start()
-        return True
-
-    def on_stop(self) -> bool:
-        self._safe_stop_drive()
-        if self._observer:
-            self._observer.stop()
-        self.stop_procedure_server()
-        self._set_status(action=f"{self._mode}.stop", active=False)
-        self._publish_status(reason=f"{self._mode}.stop")
         return True
 
     def _procedure_status(self, _params: dict[str, Any] | None) -> dict[str, Any]:
@@ -300,25 +244,73 @@ class CleanerApplicationBase(AppSubsystem):
         self.publish_event(topic=APP_STATUS_TOPIC, value=event_payload, timestamp=payload["ts"])
         return payload
 
-    def _safe_stop_drive(self) -> None:
+    def _is_stopping(self) -> bool:
+        """An App with a worker answers True from its Stop on, so that the worker starts nothing more."""
+        return False
+
+    def _safe_stop_drive(self) -> bool:
+        """End every task and the drive session of this App. True only when the platform has confirmed it."""
         try:
-            if self._active_navigation_operation_id and self._navigation is not None:
-                self.cancel_operation(
-                    target=self.binding_target("navigation"),
-                    operation_id=self._active_navigation_operation_id,
-                    timeout_ms=1000,
-                )
-                self._active_navigation_operation_id = ""
-            elif self._navigation is not None:
-                self._navigation.procedure("cancel_navigation", {}, timeout_ms=1000, request_type=EMPTY, response_type="msg.core.common.primitive.v1/BoolValue")
-            elif self._body_motion is not None:
-                self._stop_drive()
+            with self._platform_lock:
+                try:
+                    self._stop_tasks()
+                finally:
+                    self._stop_drive()
+            return True
         except Exception as exc:
+            self.logger.error("Platform", f"the stop is not confirmed: {exc}")
             self._set_status(
                 action="drive.stop_failed",
                 result={"error": str(exc), "error_type": type(exc).__name__},
                 active=True,
             )
+            return False
+
+    def _ask(self, call, *args, **kwargs):
+        """Repeat a request until its reply arrives, or until the resource is free.
+
+        Only for requests that change nothing more when they are repeated.
+        """
+        deadline = time.monotonic() + self._settings["stop_timeout_s"]
+        while True:
+            try:
+                return call(*args, **kwargs)
+            except (PlatformError, TimeoutError, ConnectionError) as exc:
+                code = getattr(exc, "code", "transport_error")
+                if code not in {*UNKNOWN_OUTCOME, "resource_busy"} or time.monotonic() >= deadline:
+                    raise
+            time.sleep(self._settings["task_poll_ms"] / 1000)
+
+    def _stop_tasks(self) -> None:
+        """Cancel what may still run, also when its last reply was lost, and wait for its end."""
+        if not self._open_tasks:
+            return
+        client = self.platform
+        deadline = time.monotonic() + self._settings["stop_timeout_s"]
+        items, failure = {}, None
+        # Every device gets its cancel before the App waits for any of them.
+        for key in tuple(self._open_tasks):
+            try:
+                item = self._ask(client.get_task, request_key=key)
+                if item and not item["cancel_requested"]:
+                    item = self._ask(client.cancel_task, item["task_id"])
+                items[key] = item
+            except Exception as exc:
+                failure = failure or exc
+        for key, item in items.items():
+            # The Executor itself ends a navigation with an unknown outcome. The arm and the
+            # incinerator need the operator then.
+            while item and (item["state"] in RUNNING
+                            or item["action_id"] == NAVIGATE and item["state"] == "reconciliation_required"):
+                if time.monotonic() >= deadline:
+                    failure = failure or RuntimeError(f"{item['action_id']} has not ended ({item['state']})")
+                    break
+                time.sleep(self._settings["task_poll_ms"] / 1000)
+                item = self._ask(client.get_task, request_key=key)
+            else:
+                self._open_tasks.discard(key)
+        if failure:
+            raise failure
 
     def _record_loop_error(self, *, action: str, exc: Exception) -> None:
         self._safe_stop_drive()
@@ -329,15 +321,6 @@ class CleanerApplicationBase(AppSubsystem):
         )
         self._publish_status(reason=action)
 
-    def _call(self, binding: str, procedure: str, params: dict[str, Any] | None = None, timeout_ms: int = 1000) -> Any:
-        response = self.call_bound_procedure(
-            binding=binding,
-            procedure=procedure,
-            params=params or {},
-            timeout_ms=timeout_ms,
-        )
-        return extract_payload(response)
-
     def _drive(
         self,
         *,
@@ -347,235 +330,154 @@ class CleanerApplicationBase(AppSubsystem):
         vx: float | None = None,
         vy: float | None = None,
         wz: float | None = None,
-    ) -> Any:
-        if self._body_motion is None:
-            raise RuntimeError("Application does not declare a body-motion API")
-        payload = {
-            "twist": {
-                "linear": {
-                    "x": clamp(float(linear if vx is None else vx), -1.0, 1.0),
-                    "y": clamp(float(lateral if vy is None else vy), -1.0, 1.0),
-                    "z": 0.0,
-                },
-                "angular": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": clamp(float(angular if wz is None else wz), -1.0, 1.0),
-                },
-            },
-            "source": self.name,
-        }
-        response = self._body_motion.procedure(
-            "set_velocity_reference",
-            payload,
-            timeout_ms=1000,
-            request_type=VELOCITY_COMMAND,
-            response_type=COMMAND_ACK,
+    ) -> dict:
+        reference = twist(
+            linear_x=LINEAR_SCALE * clamp(float(linear if vx is None else vx), -1.0, 1.0),
+            linear_y=LINEAR_SCALE * clamp(float(lateral if vy is None else vy), -1.0, 1.0),
+            angular_z=ANGULAR_SCALE * clamp(float(angular if wz is None else wz), -1.0, 1.0),
         )
-        return self._api_detail(extract_payload(response))
-
-    def _stop_drive(self) -> Any:
-        if self._body_motion is None:
-            return None
-        return self._api_detail(
-            extract_payload(
-                self._body_motion.procedure(
-                    "stop",
-                    {},
-                    timeout_ms=1000,
-                    request_type=STOP_REQUEST,
-                    response_type=COMMAND_ACK,
+        asked_at = time.monotonic()
+        with self._platform_lock:
+            if asked_at < self._stopped_at:
+                # This command waited here while a later stop went first. It must not undo that stop.
+                return {"accepted": False, "reason": "stopped", "applied_twist": twist()}
+            client = self.platform
+            try:
+                if self._lease is None or self.now_ns() >= self._lease["expires_ns"]:
+                    self._lease = client.open_session(
+                        DRIVE, request_key=uuid.uuid4().hex, ttl_ms=self._settings["drive_lease_ms"],
+                    )
+                self._lease = client.update_session(
+                    self._lease["session_id"], {"twist": reference, "source": self.name},
+                    sequence=self._lease["sequence"] + 1,
                 )
-            )
-        )
+            except PlatformError as exc:
+                if exc.code == "generation_changed":
+                    # Refresh the generation on the same ledger for the next
+                    # command. An old reference must never cross a restart.
+                    self._lease = None
+                    self._ask(client.describe_catalog)
+                raise
+            applied = client.read_observations(DRIVE)["payload"]["applied_twist"]
+            # The frontend compares normalized joystick/model output with the actual readback.
+            return {"accepted": True, "applied_twist": twist(
+                linear_x=clamp(applied["linear"]["x"] / LINEAR_SCALE, -1.0, 1.0),
+                linear_y=clamp(applied["linear"]["y"] / LINEAR_SCALE, -1.0, 1.0),
+                angular_z=clamp(applied["angular"]["z"] / ANGULAR_SCALE, -1.0, 1.0),
+            )}
+
+    def _stop_drive(self) -> dict:
+        asked_at = time.monotonic()
+        with self._platform_lock:
+            try:
+                if self._lease is not None:
+                    self._close_drive()
+            except PlatformError as exc:
+                if exc.code not in {"generation_changed", "not_found"}:
+                    raise
+                # The Executor has restarted and ends the old session itself. It grants a new one
+                # only after the drive has confirmed that stop.
+                self._ask(self.platform.describe_catalog)
+                self._lease = self._ask(self.platform.open_session, DRIVE, request_key=uuid.uuid4().hex,
+                                        ttl_ms=self._settings["drive_lease_ms"])
+                self._close_drive()
+            finally:
+                self._stopped_at = asked_at
+            return {"accepted": True, "reason": "stopped", "applied_twist": twist()}
+
+    def _close_drive(self) -> None:
+        session_id = self._lease["session_id"]
+        result = self._ask(self.platform.close_session, session_id)
+        deadline = time.monotonic() + self._settings["drive_lease_ms"] / 1000
+        while result["state"] == "closing" and time.monotonic() < deadline:
+            # Only the executor retries a stop. The App waits for its confirmation.
+            time.sleep(self._settings["task_poll_ms"] / 1000)
+            result = self._ask(self.platform.get_session, session_id)
+        if result["state"] not in {"closed", "expired"}:
+            raise RuntimeError(f"Drive stop unconfirmed ({result['state']})")
+        self._lease = None
+
+    def _task(self, action: str, payload: dict, *, timeout_s=None) -> dict:
+        """Submit once. An ambiguous reply permits a lookup by key, never another effect."""
+        client = self.platform
+        key = uuid.uuid4().hex
+        deadline = time.monotonic() + (timeout_s or self._settings["task_timeout_s"])
+        with self._platform_lock:
+            # Stop needs this lock too, so nothing can start behind its back.
+            if self._is_stopping():
+                raise RuntimeError(f"{action} not started: the App is stopping")
+            self._open_tasks.add(key)
+            try:
+                item = client.submit_task(action, payload, request_key=key)
+            except (PlatformError, TimeoutError, ConnectionError) as exc:
+                if getattr(exc, "code", "transport_error") not in UNKNOWN_OUTCOME:
+                    self._open_tasks.discard(key)
+                    raise
+                item = self._ask(client.get_task, request_key=key)
+                if item is None:
+                    raise RuntimeError(f"Unconfirmed {action}, check request key {key}") from exc
+        task_id = item["task_id"]
+        while item["state"] in RUNNING:
+            if time.monotonic() >= deadline:
+                client.cancel_task(task_id)
+                raise TimeoutError(f"{action} timed out, cancellation requested for {task_id}")
+            time.sleep(self._settings["task_poll_ms"] / 1000)
+            item = self._ask(client.get_task, task_id=task_id)
+            if item is None:
+                raise RuntimeError(f"Unknown {action} task {task_id}")
+        state = item["state"]
+        if state != "reconciliation_required":
+            self._open_tasks.discard(key)
+        if action == NAVIGATE and state in {"failed", "canceled"}:
+            return {"completed": False, "state": state, "task_id": task_id, "detail": item.get("error", state)}
+        if state != "succeeded":
+            raise RuntimeError(f"{action} task {task_id} {state}: {item.get('error', '')}")
+        return {**item["result"], "task_id": task_id, "state": state}
 
     def _navigate_to_pose(
-        self,
-        *,
-        frame_id: str,
-        target_pose: dict[str, Any],
-        should_cancel=None,
-        timeout_s: float = 10.0,
+        self, *, frame_id: str, target_pose: dict[str, Any], timeout_s: float = 10.0,
     ) -> dict[str, Any]:
-        if self._navigation is None:
-            raise RuntimeError("Application does not declare a navigation API")
-        operation_id = str(
-            self._navigation.operation(
-                "navigate_to_pose",
-                {"frame_id": frame_id, "target_pose": target_pose},
-                timeout_ms=1500,
-                request_type=NAVIGATE_TO_POSE_REQUEST,
-            )
-        )
-        self._active_navigation_operation_id = operation_id
-        target = self.binding_target("navigation")
-        deadline = time.monotonic() + max(timeout_s, 1.0)
-        try:
-            while time.monotonic() < deadline:
-                if should_cancel is not None and should_cancel():
-                    self.cancel_operation(target=target, operation_id=operation_id, timeout_ms=1000)
-                query = self.query_operation(target=target, operation_id=operation_id, timeout_ms=1000)
-                if query.get("ok") is False:
-                    return {
-                        "completed": False,
-                        "state": "failed",
-                        "operation_id": operation_id,
-                        "detail": str(query.get("error_message") or "navigation operation query failed"),
-                    }
-                state = str(query.get("state") or "unknown")
-                if state in {"succeeded", "failed", "canceled", "rejected"}:
-                    result = query.get("result")
-                    if isinstance(result, dict):
-                        return {**result, "state": state, "operation_id": operation_id}
-                    return {
-                        "completed": state == "succeeded",
-                        "state": state,
-                        "operation_id": operation_id,
-                        "detail": str(query.get("error_message") or state),
-                    }
-                time.sleep(0.10)
-            self.cancel_operation(target=target, operation_id=operation_id, timeout_ms=1000)
-            return {"completed": False, "state": "timeout", "operation_id": operation_id, "detail": "navigation timeout"}
-        finally:
-            self._active_navigation_operation_id = ""
+        return self._task(NAVIGATE, {"frame_id": frame_id, "target_pose": target_pose}, timeout_s=timeout_s)
 
-    def _scan(self, *, max_range: float = 0.70) -> dict[str, Any]:
+    def _scan(self, *, max_range: float = 0.30) -> dict[str, Any]:
         if self._observer:
             return self._observer.latest(self.now_ns())
         return self._query_radar(max_range=max_range)
 
     def _query_radar(self, *, max_range: float) -> dict[str, Any]:
-        if self._perception is None:
-            raise RuntimeError("Application does not declare a perception API")
-        result = extract_payload(
-            self._perception.procedure(
-                "scan",
-                encode_json_text(
-                    {
-                        "mode": "radar",
-                        "max_range": max_range,
-                        "fov_deg": 30.0,
-                        "visualize": True,
-                    }
-                ),
-                timeout_ms=2000,
-                request_type=JSON_TEXT,
-                response_type=JSON_TEXT,
-            )
-        )
-        result, _ = decode_json_text(result)
-        if not isinstance(result, dict):
-            return {"detections": []}
-        detections = result.get("detections")
+        item = self.platform.read_observations(SCAN)
+        result, wrapped = decode_json_text(item["payload"])
+        if not wrapped or not isinstance(result.get("detections"), list):
+            raise RuntimeError("Invalid Cleaner scan observation")
         return {
-            "sample_id": result.get("sample_id"), "sampled_at_ns": result.get("sampled_at_ns"),
-            "session_id": result.get("session_id"), "freshness_ms": result.get("freshness_ms", 250),
-            "detections": detections if isinstance(detections, list) else [],
-            "source_frame_id": str(result.get("source_frame_id") or "cleaner_base"),
+            "sample_id": result.get("sample_id"),
+            "sampled_at_ns": result.get("sampled_at_ns"),
+            "session_id": result.get("session_id"),
+            "freshness_ms": result.get("freshness_ms", 250),
+            "detections": [d for d in result["detections"] if float(d["distance"]) <= max_range],
+            "source_frame_id": result["source_frame_id"],
         }
 
-    def _open_gripper(self) -> Any:
-        if self._gripper is None:
-            raise RuntimeError("Application does not declare a gripper API")
-        return self._api_detail(
-            extract_payload(
-                self._gripper.procedure(
-                    "open", {}, timeout_ms=1000, request_type=EMPTY, response_type=API_RESULT
-                )
-            )
-        )
+    def _open_gripper(self) -> dict:
+        return {"opened": self._task(GRIPPER, {"value": False})["value"]}
 
-    def _close_gripper(self) -> Any:
-        if self._gripper is None:
-            raise RuntimeError("Application does not declare a gripper API")
-        return self._api_detail(
-            extract_payload(
-                self._gripper.procedure(
-                    "close", {}, timeout_ms=1000, request_type=EMPTY, response_type=API_RESULT
-                )
-            )
-        )
+    def _close_gripper(self) -> dict:
+        return {"closed": self._task(GRIPPER, {"value": True})["value"]}
 
-    def _extend_arm(self, extension: float = 1.0) -> Any:
+    def _extend_arm(self, extension: float = 1.0) -> dict:
         return self._move_arm(extension)
 
-    def _shrink_arm(self, extension: float = 0.0) -> Any:
+    def _shrink_arm(self, extension: float = 0.0) -> dict:
         return self._move_arm(extension)
 
-    def _stow_arm(self) -> Any:
+    def _stow_arm(self) -> dict:
         return self._move_arm(0.0)
 
-    def _move_arm(self, extension: float) -> Any:
-        if self._manipulation is None:
-            raise RuntimeError("Application does not declare a manipulation API")
-        target_extension = max(0.0, min(float(extension), 1.0))
-        started = self._manipulation.operation(
-            "move_j",
-            {
-                "waypoints": [
-                    {
-                        "q": {"names": ["arm_extension"], "values": [target_extension]},
-                        "radius": 0.0,
-                        "vel": 1.0,
-                        "cornering_vel": 0.0,
-                        "acc": 1.0,
-                    }
-                ],
-                "finish_mode": "stop",
-            },
-            timeout_ms=1500,
-            request_type=MOVE_J_ARGS,
-            return_details=True,
-        )
-        operation_id = str(started if isinstance(started, str) else (started or {}).get("operation_id") or "")
-        if not operation_id:
-            raise RuntimeError("move_j did not return an operation id")
-        target = self.binding_target("manipulation")
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline:
-            query = self.query_operation(target=target, operation_id=operation_id, timeout_ms=1000)
-            if query.get("ok") is False:
-                detail = query.get("error_message") or query.get("error_code") or query
-                raise RuntimeError(f"move_j query failed for {operation_id}: {detail}")
-            state = str(query.get("state") or "unknown")
-            if state == "succeeded":
-                result = query.get("result")
-                return result if isinstance(result, dict) else {"completed": True, "extension": target_extension}
-            if state in {"failed", "canceled", "rejected"}:
-                raise RuntimeError(str(query.get("error_message") or f"move_j {state}"))
-            time.sleep(0.02)
-        self.cancel_operation(target=target, operation_id=operation_id, timeout_ms=1000)
-        raise RuntimeError("move_j timed out")
+    def _move_arm(self, extension: float) -> dict:
+        target = clamp(float(extension), 0.0, 1.0)
+        if self._task(ARM, {"value": target})["value"] is not True:
+            raise RuntimeError("Arm target unconfirmed")
+        return {"completed": True, "extension": target}
 
-    def _burn(self) -> Any:
-        if self._trash_disposal is None:
-            raise RuntimeError("Application does not declare a trigger-actuation API")
-        response = self._trash_disposal.procedure(
-            "trigger", {}, timeout_ms=1500, request_type=EMPTY, response_type=BOOL
-        )
-        if not response_ok(response):
-            transport = response.get("transport") if isinstance(response, dict) else None
-            message = (
-                response.get("error_message") or response.get("error_code")
-                or (transport.get("error") if isinstance(transport, dict) else None)
-                if isinstance(response, dict) else None
-            )
-            raise RuntimeError(str(message or "trigger Procedure failed"))
-        result = extract_payload(response)
-        if not isinstance(result, dict) or not isinstance(result.get("value"), bool):
-            raise RuntimeError("trigger Procedure returned no boolean value")
-        return {"fired": result["value"]}
-
-    @staticmethod
-    def _api_detail(result: Any) -> Any:
-        if not isinstance(result, dict):
-            return result
-        detail = result.get("detail")
-        if not isinstance(detail, (bytes, bytearray)):
-            return result
-        import json
-
-        try:
-            return json.loads(bytes(detail).decode("utf-8"))
-        except Exception:
-            return result
+    def _burn(self) -> dict:
+        return {"fired": self._task(DISPOSE, {})["value"]}

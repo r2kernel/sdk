@@ -74,6 +74,16 @@ class CleanerApplicationBaseLifecycleTest(unittest.TestCase):
         self.assertTrue(app.on_start())
         self.assertTrue(transport["active"])
 
+    def test_an_unconfirmed_stop_is_no_success_and_can_be_repeated(self) -> None:
+        app, _ = make_app()
+        app._safe_stop_drive.return_value = False
+        for hook in (app.on_stop, app.on_pause, app.on_reset):
+            self.assertFalse(hook())
+        app.stop_procedure_server.assert_not_called()
+        app._set_status.assert_not_called()
+        self.assertFalse(app.on_terminate())
+        app.stop_procedure_server.assert_called_once_with()
+
     def test_terminate_closes_event_transport(self) -> None:
         app, transport = make_app()
 

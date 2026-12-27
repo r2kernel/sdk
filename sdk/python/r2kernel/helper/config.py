@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Union
 
 import yaml
 
 PathLike = Union[str, Path]
+
+PACKAGE_RUNTIME_DIR_ENV = "R2KERNEL_PACKAGE_RUNTIME_DIR"
+DEFAULT_USER_DATA_PATH = "./userdata"
+
+
+def default_user_data() -> tuple[Path, Path | None]:
+    """The folder of the log and the settings when a program names none, and the settings its package brings.
+
+    An installed package is read-only, so a program that runs as a package uses the runtime folder of its instance.
+    """
+    runtime_dir = os.environ.get(PACKAGE_RUNTIME_DIR_ENV)
+    if not runtime_dir:
+        return Path(DEFAULT_USER_DATA_PATH), None
+    return Path(runtime_dir) / "userdata", Path(DEFAULT_USER_DATA_PATH) / "config"
 
 
 class _MyDumper(yaml.SafeDumper):
@@ -18,10 +33,15 @@ class _MyDumper(yaml.SafeDumper):
 
 
 class Config:
-    """Load/save YAML config with optional defaults and nested key access."""
+    """Load/save YAML config with optional defaults and nested key access.
 
-    def __init__(self, config_file_path: PathLike, default_config_path: PathLike | None = None) -> None:
+    `packaged_config_path` is read as long as the config file does not exist, and never written.
+    """
+
+    def __init__(self, config_file_path: PathLike, default_config_path: PathLike | None = None,
+                 packaged_config_path: PathLike | None = None) -> None:
         self._config_file_path = Path(config_file_path)
+        self._packaged_config_path = Path(packaged_config_path).resolve() if packaged_config_path else None
         self._default_config_path = Path(default_config_path) if default_config_path else None
         self._config_data: dict[str, Any] = {}
         self._default_config_data: dict[str, Any] = {}
@@ -31,6 +51,8 @@ class Config:
     def load_config(self):
         if self._config_file_path.is_file():
             self._config_data = yaml.safe_load(self._config_file_path.read_text()) or {}
+        elif self._packaged_config_path and self._packaged_config_path.is_file():
+            self._config_data = yaml.safe_load(self._packaged_config_path.read_text()) or {}
         else:
             self._config_data = self._default_config_data.copy()
             self.save_config()

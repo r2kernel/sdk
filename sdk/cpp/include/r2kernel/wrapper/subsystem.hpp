@@ -70,7 +70,10 @@ struct ClockSnapshot {
 struct SubsystemOptions {
     std::string name;
     std::string log_level = "INFO";
-    std::filesystem::path user_data_path = "./userdata";
+    // Folder of the configuration document; empty: "userdata" in
+    // R2KERNEL_PACKAGE_RUNTIME_DIR, which Control sets for a package (an
+    // installed package folder is read-only), else "./userdata".
+    std::filesystem::path user_data_path;
     int heartbeat_port = 40000;
     std::filesystem::path manifest_path;
     // Static deployment bindings; empty: R2KERNEL_DEPLOYMENT_MANIFEST, else
@@ -345,7 +348,8 @@ public:
 
     // Configuration document <user_data_path>/config (YAML; loaded at
     // construction and created when missing), as the Python SDK's config_*
-    // methods. Values are JSON text. A string path is dotted or
+    // methods. In a package without a user_data_path of its own,
+    // ./userdata/config is read until the document is saved. Values are JSON text. A string path is dotted or
     // slash-delimited ("a.b", "a/b"); a vector names literal keys. A missing or
     // null value returns default_json. config_set replaces intermediate values
     // that are not objects, throws std::invalid_argument for value_json that is
@@ -971,7 +975,8 @@ private:
     bool control_server_enabled_ = false;
     bool procedure_server_enabled_ = false;
     bool operation_server_enabled_ = false;
-    bool control_dispatch_running_ = false;
+    // The heartbeat thread reads it too.
+    std::atomic<bool> control_dispatch_running_ {false};
     bool control_bind_requested_ = false;
     std::atomic<bool> heartbeat_stop_ {false};
     std::mutex heartbeat_wait_mutex_;

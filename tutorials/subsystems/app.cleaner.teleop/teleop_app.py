@@ -353,6 +353,7 @@ def main() -> int:
     parser.add_argument("--deployment-manifest", default=None, help="Path to the deployment binding manifest.")
     parser.add_argument("--user-data-path", default=None, help="Path to userdata directory.")
     args = parser.parse_args()
+    os.environ.setdefault("R2KERNEL_CONTRACT_SPEC_ROOTS", str(Path(__file__).resolve().parent / "spec"))
 
     ensure_control_running()
     wait_for_control_ready()

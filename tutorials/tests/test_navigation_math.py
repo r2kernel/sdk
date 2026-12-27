@@ -18,6 +18,14 @@ from navigation_math import (  # noqa: E402
 
 
 class NavigationMathTests(unittest.TestCase):
+    def test_reverse_approach_keeps_gripper_pointed_at_the_contact(self) -> None:
+        command = navigation_command(
+            (0.2, 0.5, 0.0), (0.1, 0.5, 0.0), position_tolerance=0.018,
+            yaw_tolerance=math.radians(4.0), max_linear=0.7, max_angular=0.3, reverse=True,
+        )
+        self.assertLess(command["linear"], 0)
+        self.assertAlmostEqual(command["angular"], 0.0)
+
     def test_body_relative_goal_is_resolved_in_map_frame(self) -> None:
         target = resolve_target_pose(
             frame_id="cleaner_base",

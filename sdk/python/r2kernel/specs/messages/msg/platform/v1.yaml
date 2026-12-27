@@ -1,0 +1,151 @@
+version: 1
+id: msg.platform.v1
+kind: message_set
+description: Platform requests and replies. The action definition determines the codec for each embedded payload.
+messages:
+  Request:
+    description: Signed request. The selected procedure determines which command fields apply.
+    fields:
+    - name: platform_id
+      type: string
+    - name: ledger_id
+      type: string
+      description: Pinned task ledger, empty only for initial discovery.
+    - name: key_id
+      type: string
+    - name: nonce
+      type: string
+    - name: signature
+      type: string
+    - name: deadline_ns
+      type: int64
+      description: Request acceptance deadline on the synchronized clock.
+    - name: action_id
+      type: string
+      optional: true
+    - name: instance_id
+      type: string
+      optional: true
+    - name: request_key
+      type: string
+      optional: true
+      description: Stable idempotency key retained across retries.
+    - name: task_id
+      type: string
+      optional: true
+    - name: session_id
+      type: string
+      optional: true
+    - name: generation
+      type: string
+      optional: true
+    - name: cursor
+      type: string
+      optional: true
+    - name: definition_hash
+      type: string
+      optional: true
+    - name: revision
+      type: int64
+      optional: true
+    - name: sequence
+      type: int64
+      optional: true
+    - name: ttl_ms
+      type: int64
+      optional: true
+    - name: payload
+      type: bytes
+      optional: true
+      description: Input encoded using the action's declared message type.
+  Item:
+    description: One catalog entry, observation, task, state or session.
+    fields:
+    - name: action_id
+      type: string
+    - name: task_id
+      type: string
+      optional: true
+    - name: request_key
+      type: string
+      optional: true
+    - name: state
+      type: string
+      optional: true
+      description: >-
+        Task, queued, running, reconciliation_required, succeeded, failed, or canceled.
+        Session, open, closing, closed, or expired. Reply to set_state, accepted. For a
+        state observation, status of the desired state with the values of a task, or unset
+        before the first write.
+    - name: error
+      type: string
+      optional: true
+      description: >-
+        Why the task, state or session has its status. A code of the provider, or
+        interrupted, expired, provider_uncertain, contract_changed, details_expired, or
+        released_by_operator from the executor.
+    - name: session_id
+      type: string
+      optional: true
+    - name: definition_hash
+      type: string
+      optional: true
+      description: SHA-256 of the canonical action document.
+    - name: kind
+      type: string
+      optional: true
+      description: observation, task, state, or session.
+    - name: fingerprints
+      type: string
+      optional: true
+      description: Per-direction codec identities.
+    - name: cancel_requested
+      type: bool
+      optional: true
+    - name: revision
+      type: int64
+      optional: true
+      description: Task or state revision. For a state observation, revision of the observed state.
+    - name: sequence
+      type: int64
+      optional: true
+      description: Session update sequence. For a state observation, revision of the desired state.
+    - name: observed_ns
+      type: int64
+      optional: true
+    - name: expires_ns
+      type: int64
+      optional: true
+    - name: payload
+      type: bytes
+      optional: true
+      description: Encoded result or observation.
+    - name: progress
+      type: bytes
+      optional: true
+      description: Encoded task feedback.
+  Reply:
+    description: Outcome from one specific ledger and provider generation.
+    fields:
+    - name: signature
+      type: string
+    - name: ok
+      type: bool
+    - name: code
+      type: string
+      description: >-
+        ok, or why the request was refused, for example expired, permission_denied, or
+        resource_busy. The Platform Actions page lists every code. Treat an unknown code
+        as a refusal.
+    - name: platform_id
+      type: string
+    - name: ledger_id
+      type: string
+    - name: generation
+      type: string
+    - name: cursor
+      type: string
+      optional: true
+    - name: items
+      type: vector<Item>
+      optional: true

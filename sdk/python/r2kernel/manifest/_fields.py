@@ -22,10 +22,10 @@ def _float_tuple(value: Any, *, length: int, field_name: str) -> tuple:
     return result
 
 
-def _load_yaml_mapping(path: Path, label: str) -> dict[str, Any]:
+def _load_yaml_mapping(path: Path, label: str, *, loader: type[yaml.SafeLoader] = yaml.SafeLoader) -> dict[str, Any]:
     if not path.exists():
         raise ManifestError(f"{label.capitalize()} file not found: {path}")
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    document = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
     if not isinstance(document, dict):
         raise ManifestError(f"{label.capitalize()} must be a mapping: {path}")
     return document

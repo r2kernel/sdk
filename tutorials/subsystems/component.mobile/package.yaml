@@ -12,9 +12,14 @@ entrypoint:
     - "{{params.deployment.manifest}}"
     - --binding
     - "{{params.binding.actuator_servo}}"
+    - --idle-odometry-period-ms
+    - "{{params.odometry.idle_period_ms}}"
     - --log-level
     - "{{params.log.level}}"
 parameters:
+  odometry.idle_period_ms:
+    type: integer
+    default: 200
   subsystem.name:
     type: string
     default: "{{instance.id}}"

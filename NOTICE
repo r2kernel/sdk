@@ -60,10 +60,22 @@ user's Python package environment rather than bundled into the R2Kernel installe
 payload. These dependencies include:
 
 - numpy, distributed under a BSD license.
-- scipy, distributed under a BSD license.
+- scipy, distributed under a BSD license. Only the optional `rotation` extra
+  installs it.
 - PyYAML, distributed under the MIT License.
 - posix_ipc, distributed under a BSD-style license on supported non-Windows
   platforms.
+
+Rust SDK build dependencies:
+
+The R2Kernel Rust SDK is distributed as source. Cargo downloads its
+dependencies when you build it; the source contains no copy of them. The
+manifests of the SDK and of its code generator declare:
+
+- libc, saphyr-parser, serde, serde_json and sha2, distributed under the MIT
+  License or the Apache License 2.0, at your option.
+- unicode-ident, distributed under the MIT License or the Apache License 2.0, at
+  your option, and under the Unicode License v3.
 
 Refer to each dependency's installed package metadata for the authoritative
 license text used by the resolved version.

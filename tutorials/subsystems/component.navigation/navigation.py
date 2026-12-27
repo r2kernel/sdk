@@ -82,7 +82,8 @@ class NavigationSubsystem(ComponentSubsystem):
         position_tolerance: float = 0.018,
         yaw_tolerance_deg: float = 4.0,
         max_linear: float = 0.70,
-        max_angular: float = 1.0,
+        max_angular: float = 0.30,
+        drive_timeout_s: float = 0.5,
     ) -> None:
         super().__init__(
             name=name,
@@ -95,11 +96,13 @@ class NavigationSubsystem(ComponentSubsystem):
         self._yaw_tolerance = math.radians(max(float(yaw_tolerance_deg), 0.5))
         self._max_linear = clamp(float(max_linear), 0.05, 1.0)
         self._max_angular = clamp(float(max_angular), 0.05, 2.0)
+        self._drive_timeout_s = clamp(float(drive_timeout_s), 0.1, 5.0)
         self._pose_lock = threading.RLock()
         self._current_pose: tuple[float, float, float] | None = None
         self._pose_timestamp_ns = 0
         self._goal_lock = threading.Lock()
-        self._cancel_requested = threading.Event()
+        # A cancel ends every goal that was accepted before it, also one that has not started yet.
+        self._canceled_at_ns = 0
         self._active_operation_id = ""
         self._last_control_tick_ns: int | None = None
 
@@ -137,7 +140,6 @@ class NavigationSubsystem(ComponentSubsystem):
         return True
 
     def on_start(self) -> bool:
-        self._cancel_requested.clear()
         self.start_event_transport()
         self.start_procedure_server()
         self.start_operation_server()
@@ -145,7 +147,7 @@ class NavigationSubsystem(ComponentSubsystem):
         return True
 
     def on_terminate(self) -> bool:
-        self._cancel_requested.set()
+        self._canceled_at_ns = self.now_ns()
         self._stop_motion()
         self.stop_operation_server()
         self.stop_procedure_server()
@@ -174,10 +176,14 @@ class NavigationSubsystem(ComponentSubsystem):
             self._pose_timestamp_ns = int(timestamp)
 
     def _cancel_navigation(self, _params: dict[str, Any] | None) -> dict[str, Any]:
-        self._cancel_requested.set()
+        """Answer true only when no goal is running any more."""
+        self._canceled_at_ns = self.now_ns()
         self._stop_motion()
         self._publish_state("cancel_requested")
-        return {"value": True}
+        ended = self._goal_lock.acquire(timeout=0.5)
+        if ended:
+            self._goal_lock.release()
+        return {"value": ended}
 
     def _navigate_to_pose(self, params: dict[str, Any] | None, context: Any = None) -> dict[str, Any]:
         params = params or {}
@@ -195,7 +201,16 @@ class NavigationSubsystem(ComponentSubsystem):
             current_map_pose=current,
             body_radar_transform=body_radar_transform,
         )
-        return self._run_goal(target, context=context)
+        # A relative stand-off behind the gripper calls for backing away.
+        # Choose the direction once, before position feedback can change it.
+        dx, dy = target[0] - current[0], target[1] - current[1]
+        forward = dx * math.cos(target[2]) + dy * math.sin(target[2])
+        lateral = dy * math.cos(target[2]) - dx * math.sin(target[2])
+        reverse = (
+            frame_id.strip() in {"cleaner_base", "cleaner_radar", "base_link"}
+            and forward < -self._position_tolerance and abs(lateral) < self._position_tolerance
+        )
+        return self._run_goal(target, context=context, reverse=reverse)
 
     def _follow_path(self, params: dict[str, Any] | None, context: Any = None) -> dict[str, Any]:
         path = (params or {}).get("path")
@@ -223,16 +238,17 @@ class NavigationSubsystem(ComponentSubsystem):
                 return result
         return {"completed": True, "detail": "path completed"}
 
-    def _run_goal(self, target: tuple[float, float, float], *, context: Any = None) -> dict[str, Any]:
+    def _run_goal(self, target: tuple[float, float, float], *, context: Any = None, reverse: bool = False) -> dict[str, Any]:
         if not self._goal_lock.acquire(blocking=False):
             raise RuntimeError("navigation already has an active goal")
-        self._cancel_requested.clear()
+        accepted_at_ns = getattr(context, "accepted_at_sync_ns", None) or self.now_ns()
         self._active_operation_id = str(getattr(context, "operation_id", "") or "")
         self._last_control_tick_ns = None
         self._publish_state("navigating")
+        drive_accepted_at = time.monotonic()
         try:
             while True:
-                if self._cancel_requested.is_set() or bool(context and context.is_cancel_requested()):
+                if accepted_at_ns <= self._canceled_at_ns or bool(context and context.is_cancel_requested()):
                     self._stop_motion()
                     result = {"completed": False, "detail": "navigation canceled"}
                     if context is not None:
@@ -246,12 +262,18 @@ class NavigationSubsystem(ComponentSubsystem):
                     yaw_tolerance=self._yaw_tolerance,
                     max_linear=self._max_linear,
                     max_angular=self._max_angular,
+                    reverse=reverse,
                 )
                 if bool(command["reached"]):
                     self._stop_motion()
                     self._publish_state("succeeded")
                     return {"completed": True, "detail": "target pose reached"}
-                self._send_velocity(float(command["linear"]), float(command["angular"]))
+                # One refused or late command is normal. A drive that takes none for this time is
+                # paused, disabled or faulted, and the caller must know that the goal has failed.
+                if self._send_velocity(float(command["linear"]), float(command["angular"])):
+                    drive_accepted_at = time.monotonic()
+                elif time.monotonic() - drive_accepted_at >= self._drive_timeout_s:
+                    raise RuntimeError(f"the drive has accepted no command for {self._drive_timeout_s} s")
                 feedback = {
                     "state": "navigating",
                     "remaining_distance": float(command["remaining_distance"]),
@@ -276,7 +298,8 @@ class NavigationSubsystem(ComponentSubsystem):
                 raise RuntimeError("localization estimate is stale")
             return self._current_pose
 
-    def _send_velocity(self, linear: float, angular: float) -> None:
+    def _send_velocity(self, linear: float, angular: float) -> bool:
+        """Return whether the drive has accepted the command in time."""
         now_ns = self.now_ns()
         period_ms = 100.0 if self._last_control_tick_ns is None else clamp((now_ns - self._last_control_tick_ns) / 1_000_000.0, 50.0, 250.0)
         response = self.transact_bound_control(
@@ -294,6 +317,8 @@ class NavigationSubsystem(ComponentSubsystem):
         self._last_control_tick_ns = now_ns
         if not response_ok(response):
             raise RuntimeError(str(response.get("error_message") or response.get("error") or "mobility command failed"))
+        ack = extract_payload(response)
+        return ack.get("accepted") is True and not ack.get("deadline_missed")
 
     def _stop_motion(self) -> None:
         try:
@@ -328,7 +353,9 @@ def main() -> int:
     parser.add_argument("--position-tolerance", type=float, default=0.018)
     parser.add_argument("--yaw-tolerance-deg", type=float, default=4.0)
     parser.add_argument("--max-linear", type=float, default=0.70)
-    parser.add_argument("--max-angular", type=float, default=1.0)
+    parser.add_argument("--max-angular", type=float, default=0.30)
+    parser.add_argument("--drive-timeout-s", type=float, default=0.5,
+                        help="A goal fails when the drive accepts no command for this time.")
     args = parser.parse_args()
 
     ensure_control_running()
@@ -344,6 +371,7 @@ def main() -> int:
             yaw_tolerance_deg=args.yaw_tolerance_deg,
             max_linear=args.max_linear,
             max_angular=args.max_angular,
+            drive_timeout_s=args.drive_timeout_s,
         )
     )
     return 0

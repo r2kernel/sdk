@@ -13,7 +13,7 @@ from r2kernel.core import SubsystemRuntime
 from r2kernel.core.constants import DEFAULT_HEARTBEAT_PORT
 from r2kernel.core.control_client import exchange_control_request
 from r2kernel.datatype.common import DeviceState
-from r2kernel.helper.config import Config
+from r2kernel.helper.config import Config, default_user_data
 from r2kernel.helper.logger import Logger, Loggable
 from r2kernel.manifest import (
     BindingReference,
@@ -41,7 +41,7 @@ class Subsystem(_CommunicationMixin, _LifecycleMixin, _SelfBindingMixin, Loggabl
         *,
         name: str,
         log_level: str = "INFO",
-        user_data_path: str = "./userdata/",
+        user_data_path: str | Path | None = None,
         manifest_path: str | Path | None = None,
         deployment_manifest_path: str | Path | None = None,
         heartbeat_port: int = DEFAULT_HEARTBEAT_PORT,
@@ -49,16 +49,18 @@ class Subsystem(_CommunicationMixin, _LifecycleMixin, _SelfBindingMixin, Loggabl
     ) -> None:
         self._name = name
         self._log_level = log_level
-        self._user_data_path = user_data_path
         self._heartbeat_port = heartbeat_port
 
-        self._user_data_root = Path(self._user_data_path).resolve()
+        packaged_config: Path | None = None
+        if user_data_path is None:
+            user_data_path, packaged_config = default_user_data()
+        self._user_data_root = Path(user_data_path).resolve()
         self._logger: Optional[Logger] = Logger(
             name=self._name,
             log_file_folder=self._user_data_root / "log",
             level=self._log_level,
         )
-        self._config = Config(config_file_path=self._user_data_root / "config")
+        self._config = Config(config_file_path=self._user_data_root / "config", packaged_config_path=packaged_config)
         self._config.load_config()
         self._state: DeviceState = DeviceState.BOOTING
         self._initialization_succeeded = False
@@ -106,6 +108,17 @@ class Subsystem(_CommunicationMixin, _LifecycleMixin, _SelfBindingMixin, Loggabl
 
     def now_ns(self) -> int:
         return self._runtime.now_ns()
+
+    def _prepared_platform_codec(self):
+        """Share the current lifecycle's codec with the SDK's nested Action payloads."""
+        lifecycle = self._runtime._codec_lifecycle
+        lifecycle.require_available()
+        if lifecycle.codec is None:
+            raise RuntimeError('Initialize the subsystem before using the platform binding')
+        return lifecycle.codec
+
+    def _attach_platform_executor(self, executor):
+        self._runtime.attach_platform_executor(executor)
 
     def set_timestamp_getter(self, getter: Callable[[], int]) -> None:
         self._runtime.set_timestamp_getter(getter)

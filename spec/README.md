@@ -7,6 +7,7 @@ It defines:
 - message schemas under `messages/`
 - API contracts under `apis/`
 - public components under `components/`
+- Action definitions for the Platform API under `actions/`
 - default namespace-version resolution under `defaults.yaml`
 
 It does not define transport internals or runtime-only control envelopes.
@@ -38,6 +39,8 @@ outside this directory.
     Operations
 - `components/`
   - public components composed of API contracts
+- `actions/`
+  - task, observation, state and session definitions with explicit versioned message references
 
 Examples:
 
@@ -45,6 +48,7 @@ Examples:
 - `api.io.digital.output.v1` -> `apis/api/io/digital/output/v1.yaml`
 - `api.locomotion.velocity.v1` -> `apis/api/locomotion/velocity/v1.yaml`
 - `component.mobile_base.v1` -> `components/component/mobile_base/v1.yaml`
+- `action.material.transfer.v1` -> `actions/action/material/transfer/v1.yaml`
 
 ## Namespace Rule
 
@@ -67,8 +71,8 @@ Every document starts with the same header:
 
 ```yaml
 version: 1
-id: msg.core.spatial.v1     # or api.*, component.*
-kind: message_set           # api_contract, component
+id: msg.core.spatial.v1     # or api.*, component.*, action.*
+kind: message_set           # api_contract, component, action
 ```
 
 `defaults.yaml` uses `version: 1` and `kind: namespace_defaults` and has no
@@ -77,7 +81,7 @@ kind: message_set           # api_contract, component
 ## Identifier Ownership
 
 Unqualified identifiers (`msg.<domain>.*`, `api.<domain>.*`,
-`component.<name>.*`) are reserved for the R2Kernel standard dictionary in this
+`component.<name>.*`, `action.<domain>.*`) are reserved for the R2Kernel standard dictionary in this
 directory. Standardness is determined by membership in this dictionary, not by
 a naming heuristic.
 
@@ -96,6 +100,44 @@ Use this boundary:
 - `api.*` for endpoint contracts, gateway public interfaces, and component
   conformance APIs
 - `component.*` for component-role subsystem public compatibility bundles
+- `action.*` for task, observation, state and session semantics on `api.platform.v1`
+
+## Action definitions
+
+Each Action identifies a type, effect, semantics, description and exact
+versioned message references. Use `input`, `feedback` and `result` for a
+task, `observation` for a read, and `input` and `observation` for a state or
+session. An observation has effect `read_only`. Other Actions declare
+`physical` or `irreversible`. Product-specific Actions such as
+`action.acme.inspect.v1` follow these same rules in package spec roots.
+
+Compute `definition_hash` as the lowercase SHA-256 hex digest of the complete
+Action document encoded as compact UTF-8 JSON, with sorted keys, no extra
+whitespace and unescaped Unicode. Codec fingerprints cover each message
+layout separately. The provider catalog binds Action IDs to local code
+and resource names. Replacing an implementation preserves the definition
+hash when the public document stays unchanged.
+
+Declare the selected Actions in the App's own subsystem manifest. Each
+`api.platform.v1` requirement has an `actions` mapping. Both lists default to
+empty and must be disjoint. Other interface types keep their existing shape.
+
+```yaml
+requires:
+  platform:
+    contract: api.platform.v1
+    actions:
+      required: [action.material.transfer.v1]
+      optional: [action.cell.mode.v1]
+```
+
+The provider implements `component.platform_executor.v1` and declares its
+local `platform.catalog`. A Compound can export `api.platform.v1` from this
+bundle. Each Procedure's `semantics.request_fields` and `semantics.item_fields`
+select additional fields from the shared `Request` and `Item` messages.
+Required message fields always apply. Use `required` for mandatory fields,
+`optional` for independent options, `one_of` for exactly one of the group,
+and `together` for groups that must be present or absent as a whole.
 
 ## Defaults
 
@@ -109,7 +151,7 @@ document remain the stronger pin.
 
 `scripts/spec/check_public_specs.py` validates the headers, ID-to-path rule,
 import and default closure, `defaults.yaml` completeness, and that every
-message set is reachable from at least one API contract.
+message set is reachable from at least one API or Action contract.
 
 ## Current Direction
 

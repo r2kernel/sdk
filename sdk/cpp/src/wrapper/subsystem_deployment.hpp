@@ -208,16 +208,20 @@ std::shared_ptr<const contract_loader::Inventory> package_inventory(const std::v
 
 // Python load_subsystem_manifest: the manifest at path, read with the
 // contract roots of its package, which must respect the IDs reserved for the
-// installed dictionary.
+// installed dictionary. deployed: a deployment lists the subsystem. Its
+// package, and so the contracts only that package carries, may not be readable
+// here. An unknown public contract then marks a provided interface or an
+// optional requirement as unresolved, and only a binding to it fails.
 SubsystemManifest load_package_subsystem_manifest(const std::filesystem::path& raw_path,
-                                                  std::optional<std::filesystem::path> package_root) {
+                                                  std::optional<std::filesystem::path> package_root,
+                                                  bool deployed) {
     const auto path = resolved_path(expand_user(raw_path));
     const auto declared = subsystem_package_spec_roots(path, std::move(package_root));
     validate_package_spec_roots(std::vector<std::filesystem::path>(declared.begin(), declared.end()));
     std::optional<contract_loader::InventoryScope> package_scope;
     if (auto inventory = package_inventory(declared)) package_scope.emplace(std::move(inventory));
     try {
-        return parse_subsystem_manifest_file(path);
+        return parse_subsystem_manifest_file(path, deployed);
     } catch (const ManifestError&) {
         throw;
     } catch (const std::exception& error) {
@@ -300,7 +304,7 @@ DeploymentInstance parse_deployment_instance(const std::filesystem::path& deploy
     }
     if (std::string host = yaml_string(entry["host"]); !host.empty()) instance.host = std::move(host);
     instance.params = yaml_string_mapping(entry["params"], "instances." + name + ".params");
-    instance.manifest = load_package_subsystem_manifest(manifest_path, instance.package);
+    instance.manifest = load_package_subsystem_manifest(manifest_path, instance.package, true);
     return instance;
 }
 
@@ -361,14 +365,14 @@ DeploymentManifest parse_deployment_manifest(const std::filesystem::path& raw_pa
     if (const auto robot = optional_manifest_ref(path, document["robot"], "deployment.robot"))
         deployment.robot = parse_robot_platform_manifest(*robot);
     if (const auto application = optional_manifest_ref(path, document["application"], "deployment.application"))
-        deployment.application = parse_application_manifest(*application);
+        deployment.application = parse_application_manifest(*application, true);
     const YAML::Node subsystems = document["subsystems"];
     if (yaml_truthy(subsystems) && !subsystems.IsMap())
         throw ManifestError("Deployment manifest subsystems must be a mapping: " + path.string());
     if (yaml_truthy(subsystems)) {
         for (const auto& item : subsystems) {
             const SubsystemManifest manifest =
-                load_package_subsystem_manifest(deployment_relative(path, deployment_manifest_ref(item.second)), std::nullopt);
+                load_package_subsystem_manifest(deployment_relative(path, deployment_manifest_ref(item.second)), std::nullopt, true);
             const std::string name = yaml_string(item.first);
             if (name.empty()) throw ManifestError("Deployment subsystem key is empty: " + path.string());
             if (manifest.name != name) {
@@ -401,4 +405,22 @@ DeploymentManifest parse_deployment_manifest(const std::filesystem::path& raw_pa
     for (const auto& [_, subsystem] : deployment.subsystems) (void)required_bindings_for_subsystem(subsystem, deployment);
     validate_deployment_spatial_topology(deployment);
     return deployment;
+}
+
+// Python _unresolved_interface_warnings: one line for each interface the
+// deployment loader left unresolved.
+std::vector<std::string> unresolved_interface_warnings(const DeploymentManifest& deployment) {
+    std::vector<std::string> warnings;
+    for (const auto& [name, subsystem] : deployment.subsystems) {
+        for (const auto& [section, interfaces] : {std::make_pair("provides", &subsystem.provides),
+                                                  std::make_pair("requires", &subsystem.requirements)}) {
+            for (const auto& [interface_name, declaration] : *interfaces) {
+                if (!is_unresolved(declaration)) continue;
+                warnings.push_back("Deployment subsystem " + name + ": " + section + "." + interface_name
+                                   + " uses contract " + python_repr(declaration.contract)
+                                   + ", which this process does not know; nothing is bound to it, so it is ignored");
+            }
+        }
+    }
+    return warnings;
 }

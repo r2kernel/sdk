@@ -23,6 +23,7 @@ from r2kernel.manifest import (
     validate_required_bindings_for_subsystem,
     validate_runtime_endpoints,
 )
+from r2kernel.manifest.loader import _unresolved_interface_warnings
 
 
 LOG_ID_LIFECYCLE = "Lifecycle"
@@ -32,8 +33,14 @@ class _LifecycleMixin:
     """Lifecycle transitions, declaration validation and manifest/binding loading of Subsystem."""
 
     def initialize(self) -> None:
+        self._admit_handlers()
         with self._transition_context():
             self._initialize_phase()
+
+    def _admit_handlers(self) -> None:
+        with self._termination_lock:
+            if self._termination_flight is None:
+                self._runtime.admit_handlers()
 
     def _initialize_phase(self) -> None:
         if self._state in {DeviceState.OPERATING, DeviceState.DEGRADED}:
@@ -66,6 +73,7 @@ class _LifecycleMixin:
         self._change_device_state(DeviceState.REGISTERING)
 
     def start(self) -> None:
+        self._admit_handlers()
         with self._transition_context():
             self._run_phase(
                 label="start",
@@ -127,11 +135,15 @@ class _LifecycleMixin:
                 done.wait()
                 return
 
+            # No request may start a handler from here on. Its command could follow
+            # the hook that has just made the outputs safe.
+            self._runtime.refuse_handlers()
             # Claim the flight before admission, so callers arriving while a
             # transition is still running join this flight. Never retain the
             # transition lock across the hook or teardown.
             with self._lifecycle_transition_lock:
                 pass
+            self._runtime.wait_for_handlers()
 
             cleanup_started = False
 
@@ -482,6 +494,8 @@ class _LifecycleMixin:
         try:
             manifest = load_deployment_manifest(path)
             validate_required_bindings_for_subsystem(self._subsystem_manifest, manifest)
+            for warning in _unresolved_interface_warnings(manifest):
+                self.logger.warning(LOG_ID_LIFECYCLE, warning)
             return manifest
         except ManifestError as exc:
             raise RuntimeError(str(exc)) from exc

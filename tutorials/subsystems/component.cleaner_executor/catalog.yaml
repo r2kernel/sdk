@@ -1,0 +1,24 @@
+kind: platform_catalog
+version: 1
+entries:
+  - id: action.mobility.drive_reference.v1
+    provider: cleaner
+    resources: [base_drive]
+  - id: action.tutorial.cleaner.navigate.v1
+    provider: cleaner
+    resources: [base_drive]
+  - id: action.tutorial.cleaner.arm.v1
+    provider: cleaner
+    resources: [arm]
+  - id: action.tutorial.cleaner.gripper.v1
+    provider: cleaner
+    resources: [gripper]
+  - id: action.tutorial.cleaner.dispose.v1
+    provider: cleaner
+    resources: [incinerator]
+  - id: action.tutorial.cleaner.scan.v1
+    provider: cleaner
+    resources: []
+  - id: action.tutorial.cleaner.pose.v1
+    provider: cleaner
+    resources: []

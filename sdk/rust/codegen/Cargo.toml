@@ -1,0 +1,17 @@
+[package]
+name = "r2kernel-build"
+version = "1.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Generates Rust message types from R2Kernel spec files, for use in build scripts"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+saphyr-parser = "0.4.1"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.10"
+unicode-ident = "1.0"
+
+[dev-dependencies]
+r2kernel = { path = ".." }

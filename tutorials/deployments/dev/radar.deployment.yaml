@@ -3,7 +3,7 @@ version: 1
 
 instances:
   app.cleaner.radar:
-    manifest: ../../subsystems/app.cleaner.radar/subsystem.yaml
+    package: ../../subsystems/app.cleaner.radar
     launch: external
   component.mobile:
     manifest: ../../subsystems/component.mobile/subsystem.yaml
@@ -26,6 +26,9 @@ instances:
   component.navigation:
     manifest: ../../subsystems/component.navigation/subsystem.yaml
     launch: external
+  component.cleaner_executor:
+    package: ../../subsystems/component.cleaner_executor
+    launch: external
   compound.cleaner:
     manifest: ../../subsystems/compound.cleaner/subsystem.yaml
     launch: external
@@ -34,31 +37,33 @@ instances:
     launch: external
 
 bindings:
-  app.cleaner.radar.navigation:
-    to: compound.cleaner.goal_navigation
-  app.cleaner.radar.manipulation:
-    to: compound.cleaner.articulated_trajectory
-  app.cleaner.radar.gripper:
-    to: compound.cleaner.gripper_control
-  app.cleaner.radar.trash_disposal:
-    to: compound.cleaner.trash_disposal
-  app.cleaner.radar.perception:
-    to: compound.cleaner.object_detection
-  app.cleaner.radar.localization:
-    to: compound.cleaner.localization
+  app.cleaner.radar.platform:
+    to: compound.cleaner.platform
   compound.cleaner.localization:
     to: component.localizer.localizer
   compound.cleaner.mobility:
     to: component.mobile.mobile_base
-  compound.cleaner.navigation:
-    to: component.navigation.navigation
   compound.cleaner.manipulation:
     to: component.manipulation.manipulator
   compound.cleaner.gripper:
     to: component.gripper.gripper
-  compound.cleaner.incinerator:
-    to: component.incinerator.incinerator
   compound.cleaner.perception:
+    to: component.perception.perception
+  compound.cleaner.executor:
+    to: component.cleaner_executor.platform_executor
+  component.cleaner_executor.localization:
+    to: component.localizer.localizer
+  component.cleaner_executor.mobility:
+    to: component.mobile.mobile_base
+  component.cleaner_executor.navigation:
+    to: component.navigation.navigation
+  component.cleaner_executor.manipulation:
+    to: component.manipulation.manipulator
+  component.cleaner_executor.gripper:
+    to: component.gripper.gripper
+  component.cleaner_executor.incinerator:
+    to: component.incinerator.incinerator
+  component.cleaner_executor.perception:
     to: component.perception.perception
   component.mobile.actuator_servo:
     to: gateway.device_gateway.actuator_servo
@@ -68,6 +73,8 @@ bindings:
     to: gateway.device_gateway.digital_io
   component.incinerator.timed_digital_output:
     to: gateway.device_gateway.timed_digital_output
+  component.incinerator.speaker:
+    to: gateway.device_gateway.speaker
   component.perception.radar_source:
     to: gateway.device_gateway.radar_source
   component.localizer.gnss_source:

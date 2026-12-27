@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import time
 import urllib.error
@@ -128,16 +129,20 @@ def run_subsystem(
             instance.terminate()
         finally:
             raise SystemExit(f"{getattr(instance, 'name', 'subsystem')} initialize failed")
-    instance.start()
-    if check_state and str(getattr(instance, "state", "")).lower().endswith("error"):
-        try:
-            instance.terminate()
-        finally:
-            raise SystemExit(f"{getattr(instance, 'name', 'subsystem')} start failed")
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def stop_like_ctrl_c(*_args) -> None:
+        # Control ends a managed program with SIGTERM and gives it 3 s to terminate. A second
+        # SIGTERM ends it at once.
+        signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
+        raise KeyboardInterrupt
+
     try:
-        while True:
-            if should_stop and should_stop():
-                break
+        signal.signal(signal.SIGTERM, stop_like_ctrl_c)
+        instance.start()
+        if check_state and str(getattr(instance, "state", "")).lower().endswith("error"):
+            raise SystemExit(f"{getattr(instance, 'name', 'subsystem')} start failed")
+        while not (should_stop and should_stop()):
             time.sleep(poll_s)
     except KeyboardInterrupt:
         pass

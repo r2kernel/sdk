@@ -21,6 +21,7 @@ REQUEST_CLOCK_STATUS = "clock_status"
 NOTIFY_PUBLISHER = "notify_publisher"
 NOTIFY_SUBSCRIBER = "notify_subscriber"
 LIFECYCLE_TRANSITION = "lifecycle_transition"
+PLATFORM_RELEASE = "platform_release"
 
 # Subsystem registration and status fields
 SUBSYSTEM_NAME = "subsystem"
@@ -34,6 +35,7 @@ SUBSYSTEM_OPERATION_LIST = "operations"
 SUBSYSTEM_CONTROL_CONTRACTS = "control_contracts"
 SUBSYSTEM_PROCEDURE_CONTRACTS = "procedure_contracts"
 SUBSYSTEM_OPERATION_CONTRACTS = "operation_contracts"
+SUBSYSTEM_PLATFORM_RESERVATIONS = "platform_reservations"
 EVENT_STARTUP_BARRIER_MS = "event_startup_barrier_ms"
 
 # Event slot allocation and subscription fields

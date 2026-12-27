@@ -396,6 +396,13 @@ int r2kernel_event_client_close(R2KernelEventClient* handle);
  * A subscription whose last entry slot, slot_index + (queue_depth - 1) *
  * entry_slot_count (queue_depth and entry_slot_count of at least 1), is not
  * inside the client's pool is refused with InvalidArgument (-1).
+ *
+ * A new subscription starts at the oldest Event in the slots, with
+ * subscribe_latest_ex after the newest one. When topic, publisher and slots are
+ * those of an existing subscription and only the lock is another one (Control
+ * creates the locks again after its restart), both calls continue it: queued
+ * Events stay, and each Event is queued once. Other slots start a new
+ * subscription and discard the queued Events of the old one.
  */
 int r2kernel_event_client_subscribe(R2KernelEventClient* handle, const char* topic, const char* publisher, size_t slot_index, const char* lock_name);
 int r2kernel_event_client_subscribe_ex(R2KernelEventClient* handle, const char* topic, const char* publisher, size_t slot_index, size_t queue_depth, size_t entry_slot_count, const char* lock_name);

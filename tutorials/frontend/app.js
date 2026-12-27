@@ -1,8 +1,9 @@
 import { worldStateIsStale } from './world_state_order.mjs';
 import { decodePoseEstimateBase64 } from './localization_codec.mjs?v=robot-cleaner-localization-1';
-import { actionStateFor, actionStepsFor, createActionStatusView } from './action_status.mjs?v=robot-cleaner-world-25';
-import { burnedCount, createArenaRenderer } from './arena_renderer.mjs?v=robot-cleaner-world-24';
+import { actionStateFor, actionStepsFor, createActionStatusView } from './action_status.mjs?v=robot-cleaner-world-26';
+import { burnedCount, createArenaRenderer } from './arena_renderer.mjs?v=robot-cleaner-world-26';
 import { extractWorldState, parsePayload, unwrapPayload } from './payloads.mjs?v=robot-cleaner-world-23';
+import { SoundPlayer } from './sound.mjs?v=robot-cleaner-world-27';
 
 const APP_TOPIC = 'robot_cleaner/app/status';
 const LOCALIZATION_TOPIC = 'pose_estimate';
@@ -416,12 +417,16 @@ async function simulatorCall(operation, params = {}) {
   return value;
 }
 
-async function simulatorState() {
-  const response = await window.fetch(simUrl('/state'));
+async function simulatorGet(path) {
+  const response = await window.fetch(simUrl(path));
   if (!response.ok) {
-    throw new Error(`simulator state failed: ${response.status}`);
+    throw new Error(`simulator ${path.split('?')[0]} failed: ${response.status}`);
   }
-  const value = await response.json();
+  return response.json();
+}
+
+async function simulatorState() {
+  const value = await simulatorGet('/state');
   state.worldReady = true;
   applyWorldState(value);
   setConnectionState();
@@ -764,6 +769,15 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('resize', () => draw());
+
+const soundPlayer = new SoundPlayer({
+  fetchJson: simulatorGet,
+  createContext: () => new AudioContext(),
+  onError: (message) => logLine('sound', message),
+});
+for (const name of ['click', 'keydown']) {
+  window.addEventListener(name, () => soundPlayer.start(), { once: true });
+}
 
 if (!elements.wsBase.value.trim() || elements.wsBase.value.trim() === 'ws://127.0.0.1:8001') {
   elements.wsBase.value = suggestedWsBase();

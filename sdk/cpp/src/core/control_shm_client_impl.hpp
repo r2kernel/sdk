@@ -374,6 +374,25 @@ void wait_control_shm_reclaimed(const std::string& target, const std::string& to
         std::chrono::milliseconds(timeout_ms));
 }
 
+// What a proven connection of Control uses. The limits of this process count it.
+struct ControlShmHandlerLane {
+    explicit ControlShmHandlerLane(ControlShmMetrics& metrics) : channel(metrics), prepared(metrics) { prepare_memory(); }
+    void prepare_memory() {
+        // External CPU placement may promote this already-running thread
+        // from SCHED_OTHER to FIFO/RR. Locking is sticky after promotion.
+        const bool required_lock = control_shm_caller_requires_lock();
+        prepared.prepare(required_lock);
+        channel.incoming.prepare_memory(required_lock);
+        channel.outgoing.prepare_memory(required_lock);
+    }
+    ControlShmConnectionState channel;
+    ControlShmPreparedMemory prepared;
+};
+
+// Control sends its first request directly after it connected. Another process
+// that only connects must not hold a thread and a descriptor.
+static constexpr std::chrono::seconds kControlHandlerFirstRequestGrace{2};
+
 void control_shm_handler_connection(int descriptor, bool manager_verified) {
     ControlShmDescriptor socket(descriptor);
     try {
@@ -386,22 +405,14 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
         if (::setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0)
             throw std::runtime_error("Control v5 handler signal policy failed");
 #endif
-        ControlShmConnectionState channel(control_shm_metrics);
-        ControlShmPreparedMemory prepared(control_shm_metrics);
-        const auto prepare_handler_memory = [&] {
-            // External CPU placement may promote this already-running thread
-            // from SCHED_OTHER to FIFO/RR. Locking is sticky after promotion.
-            const bool required_lock = control_shm_caller_requires_lock();
-            prepared.prepare(required_lock);
-            channel.incoming.prepare_memory(required_lock);
-            channel.outgoing.prepare_memory(required_lock);
-        };
-        prepare_handler_memory();
+        // Opened by the first request of a peer that is proven to be Control.
+        std::optional<ControlShmHandlerLane> lane;
+        std::unique_ptr<char[]> first_frame(new char[ControlShmPreparedMemory::capacity]);
+        const auto connected = std::chrono::steady_clock::now();
         LocalPayloadLease request_lease;
         request_lease.region_name.resize(128, '\0');
         request_lease.region_name.clear();
         bool provider_ready = false;
-        bool manager_authenticated = false;
         std::string prepared_sender, prepared_topic;
         while (!control_stop_requested.load()) {
             char prefix_byte = 0;
@@ -410,10 +421,16 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
             if (queued < 0 && errno == EINTR) continue;
             if (queued < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 if (wait_fd_readable(descriptor, 200) < 0) break;
+                if (!lane && std::chrono::steady_clock::now() - connected >= kControlHandlerFirstRequestGrace)
+                    throw std::runtime_error("Control handler peer sent no request");
                 continue;
             }
             if (queued < 0) throw std::runtime_error("Control handler socket read probe failed");
-            if (!provider_ready) prepare_handler_memory();
+            if (lane) {
+                first_frame.reset();
+                if (!provider_ready) lane->prepare_memory();
+            }
+            char* const frame = lane ? lane->prepared.buffer(1) : first_frame.get();
             std::size_t frame_length = 0;
             const auto frame_started = std::chrono::steady_clock::now();
             const auto supplied_deadline = [&](std::uint64_t remaining_ns) {
@@ -423,22 +440,31 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
                     throw ControlShmProtocolError("Invalid Control handler remaining-time budget");
                 return frame_started + std::chrono::nanoseconds(remaining_ns);
             };
-            const auto authenticate = [&](ControlShmFraming::Deadline operation_deadline) {
+            // No borrowed mapping, limited channel or callback before the proof.
+            const auto open_lane = [&](ControlShmFraming::Deadline operation_deadline) -> ControlShmHandlerLane& {
                 if (std::chrono::steady_clock::now() >= operation_deadline)
                     throw std::runtime_error("Control handler deadline exceeded before authority verification");
-                if (!manager_authenticated) {
-                    manager_verified = verify_incoming_manager(descriptor, operation_deadline);
-                    manager_authenticated = true;
-                }
+                if (lane) return *lane;
+                manager_verified = verify_incoming_manager(descriptor, operation_deadline);
                 if (std::chrono::steady_clock::now() >= operation_deadline)
                     throw std::runtime_error("Control handler authority verification exceeded deadline");
+                try {
+                    lane.emplace(control_shm_metrics);
+                } catch (const std::exception& error) {
+                    std::string refusal;
+                    append_control_shm_header(refusal, kLocalControlKindError);
+                    append_string(refusal, error.what());
+                    ControlShmFraming::send_until(descriptor, refusal, -1, operation_deadline, control_shm_metrics);
+                    throw;
+                }
+                return *lane;
             };
-            auto incoming_descriptor = ControlShmFraming::receive_into_until(descriptor, prepared.buffer(1),
+            auto incoming_descriptor = ControlShmFraming::receive_into_until(descriptor, frame,
                 ControlShmPreparedMemory::capacity, frame_length,
                 frame_started + std::chrono::milliseconds(1000), control_shm_metrics);
-            ControlShmMetadataReader reader({prepared.buffer(1), frame_length});
+            ControlShmMetadataReader reader({frame, frame_length});
             if (reader.kind(kLocalControlKindHandlerPrepareReq)) {
-                if (provider_ready || channel.incoming.capacity() != 0 || channel.outgoing.capacity() != 0)
+                if (lane && (provider_ready || lane->channel.incoming.capacity() != 0 || lane->channel.outgoing.capacity() != 0))
                     throw ControlShmProtocolError("Control handler preparation requires a fresh lane");
                 prepared_sender = reader.text(); prepared_topic = reader.text();
                 const auto request_capacity = reader.scalar<std::uint32_t>();
@@ -449,7 +475,7 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
                     response_capacity > control_shm_metrics.limits.max_region_bytes - kPayloadOffset)
                     throw ControlShmProtocolError("Invalid Control handler preparation capacities");
                 reader.lease(request_lease); reader.end();
-                authenticate(operation_deadline); // No borrowed mapping or callback before proof.
+                auto& [channel, prepared] = open_lane(operation_deadline);
                 channel.incoming.bind_prepared(request_lease, std::move(incoming_descriptor), request_capacity);
                 channel.outgoing.reserve_payload(response_capacity);
                 ControlShmMetadataWriter output(prepared.buffer(0));
@@ -471,7 +497,7 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
             const auto deadline = reader.scalar<float>();
             const auto operation_deadline = supplied_deadline(reader.ticket());
             reader.lease(request_lease); reader.end();
-            authenticate(operation_deadline);
+            auto& [channel, prepared] = open_lane(operation_deadline);
             r2kernel::wrapper::ControlRequest request{std::string(sender), std::string(topic),
                 channel.incoming.read(request_lease, std::move(incoming_descriptor)), timestamp, period, deadline};
             if (std::chrono::steady_clock::now() >= operation_deadline)
@@ -485,7 +511,7 @@ void control_shm_handler_connection(int descriptor, bool manager_verified) {
                 catch (const std::exception& error) { std::cerr << "Control handler failed: " << error.what() << '\n'; }
                 catch (...) { std::cerr << "Control handler failed with a non-standard exception\n"; }
             }
-            if (!provider_ready) prepare_handler_memory();
+            if (!provider_ready) lane->prepare_memory();
             if (std::chrono::steady_clock::now() >= operation_deadline)
                 throw std::runtime_error("Control handler callback exceeded deadline");
             const bool changed = channel.outgoing.write(response.payload);

@@ -10,13 +10,15 @@
 // and may not add an ID under a standard prefix (<kind>.<first segment> of any
 // standard ID, such as api.locomotion).
 
-constexpr std::array<const char*, 3> kSpecDocumentTrees {"messages", "apis", "components"};
+constexpr std::array<const char*, 4> kSpecDocumentTrees {"messages", "apis", "components", "actions"};
 constexpr std::size_t kMaxSpecTreeDepth = 16;
 
 bool is_dictionary_root(const std::filesystem::path& path) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(path / "defaults.yaml", error)) return false;
     return std::all_of(kSpecDocumentTrees.begin(), kSpecDocumentTrees.end(), [&](const char* tree) {
+        // 1.0 dictionaries still reserve their installed IDs, even without an Action tree.
+        if (std::string_view(tree) == "actions") return true;
         std::error_code tree_error;
         return std::filesystem::is_directory(path / tree, tree_error);
     });
@@ -185,7 +187,7 @@ std::optional<std::filesystem::path> spec_id_path(const std::string& tree, const
 std::optional<std::string> spec_document_identity_problem(const std::filesystem::path& root,
                                                           const std::filesystem::path& relative) {
     const std::string tree = relative.begin()->string();
-    if (tree != "messages" && tree != "apis") return std::nullopt;
+    if (tree != "messages" && tree != "apis" && tree != "actions") return std::nullopt;
     const std::string shown = relative.generic_string();
     const std::string expected = spec_document_id(relative);
     YAML::Node document;

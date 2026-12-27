@@ -4,6 +4,7 @@ import argparse
 import math
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,7 @@ class MobileControllerSubsystem(ComponentSubsystem):
         manifest_path: str | None = None,
         deployment_manifest_path: str | None = None,
         binding: str = "actuator_servo",
+        idle_odometry_period_ms: int = 200,
     ) -> None:
         super().__init__(
             name=name,
@@ -89,6 +91,12 @@ class MobileControllerSubsystem(ComponentSubsystem):
             deployment_manifest_path=deployment_manifest_path,
         )
         self._binding = binding
+        if idle_odometry_period_ms <= 0:
+            raise ValueError("idle_odometry_period_ms must be positive")
+        self._idle_period_s = idle_odometry_period_ms / 1000.0
+        self._odometry_lock = threading.Lock()
+        self._idle_stop = threading.Event()
+        self._idle_worker: threading.Thread | None = None
         self._enabled = True
         self._paused = False
         self._faulted = False
@@ -143,10 +151,12 @@ class MobileControllerSubsystem(ComponentSubsystem):
         self.start_procedure_server()
         self._publish_state(reason="start")
         self._report_body_transform()
+        self._start_idle_odometry()
         self.logger.info("Lifecycle", f"mobile controller ready procedures={self.get_procedure_info()}")
         return True
 
     def on_terminate(self) -> bool:
+        self._stop_idle_odometry()
         self.stop_procedure_server()
         self.stop_control_server()
         self.stop_event_transport()
@@ -154,13 +164,11 @@ class MobileControllerSubsystem(ComponentSubsystem):
 
     def on_reset(self) -> bool:
         self._paused = False
-        self.stop_procedure_server()
-        self.stop_control_server()
-        self.stop_event_transport()
-        return True
+        return self.on_terminate()
 
     def on_pause(self) -> bool:
         self._paused = True
+        self._stop_idle_odometry()
         self._stop_drive({})
         self._publish_state(reason="pause")
         return True
@@ -172,10 +180,14 @@ class MobileControllerSubsystem(ComponentSubsystem):
         self.start_control_server()
         self.start_procedure_server()
         self._publish_state(reason="resume")
+        self._start_idle_odometry()
         return True
 
     def on_stop(self) -> bool:
         self._paused = False
+        # The servers close first, so that no command can follow the stop.
+        self.stop_procedure_server()
+        self.stop_control_server()
         self._stop_drive({})
         return self.on_terminate()
 
@@ -226,12 +238,7 @@ class MobileControllerSubsystem(ComponentSubsystem):
             deadline_ms=max(period_ms, 50.0),
             timing=timing,
         )
-        self._last_world = extract_payload(response)
-        accepted = self._control_accepted(response, cycle)
-        if accepted:
-            self._last_command = command
-            self._integrate_body_transform(command)
-        self._publish_state(reason=reason)
+        accepted = self._record_motion(response, cycle, command, reason)
         acknowledgement_reason = "ok" if accepted else self._servo_failure_reason(response, "servo command failed")
         applied_command = command if accepted else self._last_command
         return self._ack(
@@ -344,6 +351,16 @@ class MobileControllerSubsystem(ComponentSubsystem):
             )
         )
 
+    def _record_motion(self, response, cycle, command, reason: str) -> bool:
+        with self._odometry_lock:
+            self._last_world = extract_payload(response)
+            accepted = self._control_accepted(response, cycle)
+            if accepted:
+                self._last_command = command
+                self._integrate_body_transform(command)
+            self._publish_state(reason=reason)
+            return accepted
+
     def _stop_drive(self, _params: dict[str, Any] | None) -> dict[str, Any]:
         # A normal zero-velocity command. Its validity stays inside the
         # simulator's 50 ms window in which a zero command stops immediately.
@@ -353,12 +370,7 @@ class MobileControllerSubsystem(ComponentSubsystem):
             deadline_ms=50.0,
             timing={"generated_at_sync_ns": self.now_ns(), "valid_for_ns": 50_000_000, "late_policy": "reject"},
         )
-        self._last_world = extract_payload(response)
-        accepted = self._control_accepted(response, cycle)
-        if accepted:
-            self._last_command = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "dt": 0.02}
-            self._integrate_body_transform(self._last_command)
-        self._publish_state(reason="stop")
+        accepted = self._record_motion(response, cycle, {"vx": 0.0, "vy": 0.0, "wz": 0.0, "dt": 0.02}, "stop")
         reason = "stopped" if accepted else self._servo_failure_reason(response, "servo stop command failed")
         applied_command = self._last_command
         return self._ack(
@@ -538,6 +550,26 @@ class MobileControllerSubsystem(ComponentSubsystem):
             stale_after_ms=3000,
         )
 
+    def _start_idle_odometry(self) -> None:
+        if self._idle_worker is None:
+            self._idle_stop.clear()
+            self._idle_worker = threading.Thread(target=self._idle_odometry, name=f"{self.name}-odometry", daemon=True)
+            self._idle_worker.start()
+
+    def _stop_idle_odometry(self) -> None:
+        self._idle_stop.set()
+        if self._idle_worker is not None:
+            self._idle_worker.join()
+            self._idle_worker = None
+
+    def _idle_odometry(self) -> None:
+        # The localizer can subscribe after our startup event. It needs an
+        # odometry sample before navigation can issue its first command.
+        while not self._idle_stop.wait(self._idle_period_s):
+            with self._odometry_lock:
+                if not any(self._last_command[axis] for axis in ("vx", "vy", "wz")):
+                    self._publish_odometry()
+
     def _publish_odometry(self) -> None:
         command = self._last_command
         self.publish_event(
@@ -561,6 +593,7 @@ def main() -> int:
     parser.add_argument("--name", default="component.mobile", help="Subsystem name.")
     parser.add_argument("--log-level", default="INFO", help="Logger level.")
     parser.add_argument("--binding", default="actuator_servo", help="Required actuator gateway binding name.")
+    parser.add_argument("--idle-odometry-period-ms", type=int, default=200)
     parser.add_argument("--manifest", default=None, help="Path to this subsystem manifest.")
     parser.add_argument("--deployment-manifest", default=None, help="Path to the deployment binding manifest.")
     parser.add_argument("--user-data-path", default=None, help="Path to userdata directory.")
@@ -575,6 +608,7 @@ def main() -> int:
         manifest_path=args.manifest,
         deployment_manifest_path=args.deployment_manifest,
         binding=args.binding,
+        idle_odometry_period_ms=args.idle_odometry_period_ms,
     )
     run_subsystem(instance)
     return 0

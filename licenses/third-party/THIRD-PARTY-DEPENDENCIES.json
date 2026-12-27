@@ -1185,12 +1185,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "darling",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -1211,6 +1222,16 @@
         },
         {
           "graph": "installer",
+          "role": "build-only",
+          "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
           "role": "build-only",
           "target": "linux-x86_64"
         }
@@ -1218,7 +1239,8 @@
       "name": "darling_core",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -1241,12 +1263,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "darling_macro",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -1529,12 +1562,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "heck",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -1557,12 +1601,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "ident_case",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT/Apache-2.0",
       "targets": [
@@ -1585,12 +1640,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "indoc",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -1613,12 +1679,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "instability",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -1781,12 +1858,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "paste",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -2211,12 +2299,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "strsim",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -2239,12 +2338,23 @@
           "graph": "installer",
           "role": "build-only",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "build-only",
+          "target": "linux-x86_64"
         }
       ],
       "name": "strum_macros",
       "origin": "Cargo locked production build graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -2846,6 +2956,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -2861,7 +2981,8 @@
       "name": "adler2",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "0BSD OR MIT OR Apache-2.0",
       "targets": [
@@ -2930,6 +3051,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -2943,7 +3074,8 @@
       "name": "allocator-api2",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -2968,12 +3100,12 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/anyhow-1.0.102/LICENSE-APACHE",
-        "by-package/cargo/anyhow-1.0.102/LICENSE-MIT"
+        "by-package/cargo/anyhow-1.0.103/LICENSE-APACHE",
+        "by-package/cargo/anyhow-1.0.103/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/anyhow-1.0.102/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-        "by-package/cargo/anyhow-1.0.102/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        "by-package/cargo/anyhow-1.0.103/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+        "by-package/cargo/anyhow-1.0.103/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
       },
       "name": "anyhow",
       "origin": "Cargo locked production graph",
@@ -2986,7 +3118,75 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/dtolnay/anyhow",
-      "version": "1.0.102"
+      "version": "1.0.103"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/arrayref-0.3.9/LICENSE"
+      ],
+      "license_sha256": {
+        "by-package/cargo/arrayref-0.3.9/LICENSE": "1bc7e6f475b3ec99b7e2643411950ae2368c250dd4c5c325f80f9811362a94a1"
+      },
+      "name": "arrayref",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "BSD-2-Clause",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/droundy/arrayref",
+      "version": "0.3.9"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/arrayvec-0.7.8/LICENSE-APACHE",
+        "by-package/cargo/arrayvec-0.7.8/LICENSE-MIT"
+      ],
+      "license_sha256": {
+        "by-package/cargo/arrayvec-0.7.8/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/arrayvec-0.7.8/LICENSE-MIT": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871"
+      },
+      "name": "arrayvec",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/bluss/arrayvec",
+      "version": "0.7.8"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -3385,6 +3585,43 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-APACHE",
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-MIT",
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-ZLIB"
+      ],
+      "license_sha256": {
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-APACHE": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb",
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-MIT": "9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2",
+        "by-package/cargo/bytemuck-1.25.2/LICENSE-ZLIB": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+      },
+      "name": "bytemuck",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/Lokathor/bytemuck",
+      "version": "1.25.2"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
@@ -3437,6 +3674,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -3450,7 +3697,8 @@
       "name": "cassowary",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT / Apache-2.0",
       "targets": [
@@ -3472,6 +3720,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -3483,7 +3741,8 @@
       "name": "castaway",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -3739,6 +3998,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -3750,7 +4019,8 @@
       "name": "compact_str",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -3919,12 +4189,57 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/crc32fast-1.5.2/LICENSE-APACHE",
+        "by-package/cargo/crc32fast-1.5.2/LICENSE-MIT"
+      ],
+      "license_sha256": {
+        "by-package/cargo/crc32fast-1.5.2/LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+        "by-package/cargo/crc32fast-1.5.2/LICENSE-MIT": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+      },
+      "name": "crc32fast",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/srijs/rust-crc32fast",
+      "version": "1.5.2"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
           "graph": "installer",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
         }
@@ -3938,7 +4253,8 @@
       "name": "crossterm",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -4315,6 +4631,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -4328,7 +4654,8 @@
       "name": "either",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -4514,6 +4841,41 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/fdeflate-0.3.7/LICENSE-APACHE",
+        "by-package/cargo/fdeflate-0.3.7/LICENSE-MIT"
+      ],
+      "license_sha256": {
+        "by-package/cargo/fdeflate-0.3.7/LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "by-package/cargo/fdeflate-0.3.7/LICENSE-MIT": "c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3"
+      },
+      "name": "fdeflate",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/image-rs/fdeflate",
+      "version": "0.3.7"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
@@ -4544,6 +4906,41 @@
       ],
       "upstream_url": "https://github.com/alexcrichton/filetime",
       "version": "0.2.27"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/flate2-1.1.10/LICENSE-APACHE",
+        "by-package/cargo/flate2-1.1.10/LICENSE-MIT"
+      ],
+      "license_sha256": {
+        "by-package/cargo/flate2-1.1.10/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/flate2-1.1.10/LICENSE-MIT": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+      },
+      "name": "flate2",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/rust-lang/flate2-rs",
+      "version": "1.1.10"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -4592,6 +4989,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -4603,7 +5010,8 @@
       "name": "foldhash",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "Zlib",
       "targets": [
@@ -4638,12 +5046,12 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/form_urlencoded-1.2.2/LICENSE-APACHE",
-        "by-package/cargo/form_urlencoded-1.2.2/LICENSE-MIT"
+        "by-package/cargo/form_urlencoded-1.2.3/LICENSE-APACHE",
+        "by-package/cargo/form_urlencoded-1.2.3/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/form_urlencoded-1.2.2/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-        "by-package/cargo/form_urlencoded-1.2.2/LICENSE-MIT": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e"
+        "by-package/cargo/form_urlencoded-1.2.3/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/form_urlencoded-1.2.3/LICENSE-MIT": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e"
       },
       "name": "form_urlencoded",
       "origin": "Cargo locked production graph",
@@ -4657,7 +5065,7 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/servo/rust-url",
-      "version": "1.2.2"
+      "version": "1.2.3"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -5188,6 +5596,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -5201,7 +5619,8 @@
       "name": "hashbrown",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -6428,6 +6847,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -6441,7 +6870,8 @@
       "name": "itertools",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -6727,6 +7157,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -6744,7 +7184,8 @@
       "name": "linux-raw-sys",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "targets": [
@@ -6914,6 +7355,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -6925,7 +7376,8 @@
       "name": "lru",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -7215,6 +7667,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -7232,7 +7694,8 @@
       "name": "miniz_oxide",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Zlib OR Apache-2.0",
       "targets": [
@@ -7241,6 +7704,45 @@
       ],
       "upstream_url": "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide",
       "version": "0.8.9"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-APACHE.md",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-MIT.md",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-ZLIB.md"
+      ],
+      "license_sha256": {
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-APACHE.md": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-MIT.md": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
+        "by-package/cargo/miniz_oxide-0.9.1/LICENSE-ZLIB.md": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+      },
+      "name": "miniz_oxide",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Zlib OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide",
+      "version": "0.9.1"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -7930,6 +8432,41 @@
           "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/png-0.18.1/LICENSE-APACHE",
+        "by-package/cargo/png-0.18.1/LICENSE-MIT"
+      ],
+      "license_sha256": {
+        "by-package/cargo/png-0.18.1/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/png-0.18.1/LICENSE-MIT": "eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652"
+      },
+      "name": "png",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/image-rs/image-png",
+      "version": "0.18.1"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         },
         {
           "graph": "runtime-core",
@@ -8199,12 +8736,12 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/quinn-udp-0.5.14/LICENSE-APACHE",
-        "by-package/cargo/quinn-udp-0.5.14/LICENSE-MIT"
+        "by-package/cargo/quinn-udp-0.5.16/LICENSE-APACHE",
+        "by-package/cargo/quinn-udp-0.5.16/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/quinn-udp-0.5.14/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-        "by-package/cargo/quinn-udp-0.5.14/LICENSE-MIT": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
+        "by-package/cargo/quinn-udp-0.5.16/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "by-package/cargo/quinn-udp-0.5.16/LICENSE-MIT": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
       },
       "name": "quinn-udp",
       "origin": "Cargo locked production graph",
@@ -8217,7 +8754,7 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/quinn-rs/quinn",
-      "version": "0.5.14"
+      "version": "0.5.16"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -8269,14 +8806,14 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/rand-0.9.2/COPYRIGHT",
-        "by-package/cargo/rand-0.9.2/LICENSE-APACHE",
-        "by-package/cargo/rand-0.9.2/LICENSE-MIT"
+        "by-package/cargo/rand-0.9.3/COPYRIGHT",
+        "by-package/cargo/rand-0.9.3/LICENSE-APACHE",
+        "by-package/cargo/rand-0.9.3/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/rand-0.9.2/COPYRIGHT": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5",
-        "by-package/cargo/rand-0.9.2/LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
-        "by-package/cargo/rand-0.9.2/LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+        "by-package/cargo/rand-0.9.3/COPYRIGHT": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5",
+        "by-package/cargo/rand-0.9.3/LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+        "by-package/cargo/rand-0.9.3/LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
       },
       "name": "rand",
       "origin": "Cargo locked production graph",
@@ -8289,7 +8826,7 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/rust-random/rand",
-      "version": "0.9.2"
+      "version": "0.9.3"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -8496,6 +9033,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -8507,7 +9054,8 @@
       "name": "ratatui",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -8808,6 +9356,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -8825,7 +9383,8 @@
       "name": "rustix",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "targets": [
@@ -8850,16 +9409,16 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/rustix-1.1.4/COPYRIGHT",
-        "by-package/cargo/rustix-1.1.4/LICENSE-APACHE",
-        "by-package/cargo/rustix-1.1.4/LICENSE-Apache-2.0_WITH_LLVM-exception",
-        "by-package/cargo/rustix-1.1.4/LICENSE-MIT"
+        "by-package/cargo/rustix-1.1.6/COPYRIGHT",
+        "by-package/cargo/rustix-1.1.6/LICENSE-APACHE",
+        "by-package/cargo/rustix-1.1.6/LICENSE-Apache-2.0_WITH_LLVM-exception",
+        "by-package/cargo/rustix-1.1.6/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/rustix-1.1.4/COPYRIGHT": "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9",
-        "by-package/cargo/rustix-1.1.4/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-        "by-package/cargo/rustix-1.1.4/LICENSE-Apache-2.0_WITH_LLVM-exception": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
-        "by-package/cargo/rustix-1.1.4/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        "by-package/cargo/rustix-1.1.6/COPYRIGHT": "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9",
+        "by-package/cargo/rustix-1.1.6/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/rustix-1.1.6/LICENSE-Apache-2.0_WITH_LLVM-exception": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+        "by-package/cargo/rustix-1.1.6/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
       },
       "name": "rustix",
       "origin": "Cargo locked production graph",
@@ -8872,55 +9431,28 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/bytecodealliance/rustix",
-      "version": "1.1.4"
+      "version": "1.1.6"
     },
     {
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
-          "graph": "runtime-backend",
+          "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
-          "graph": "runtime-backend",
+          "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
-        }
-      ],
-      "license_relative_paths": [
-        "by-package/cargo/rustls-0.23.45/LICENSE-APACHE",
-        "by-package/cargo/rustls-0.23.45/LICENSE-ISC",
-        "by-package/cargo/rustls-0.23.45/LICENSE-MIT"
-      ],
-      "license_sha256": {
-        "by-package/cargo/rustls-0.23.45/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-        "by-package/cargo/rustls-0.23.45/LICENSE-ISC": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4",
-        "by-package/cargo/rustls-0.23.45/LICENSE-MIT": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c"
-      },
-      "name": "rustls",
-      "origin": "Cargo locked production graph",
-      "products": [
-        "runtime"
-      ],
-      "spdx": "Apache-2.0 OR ISC OR MIT",
-      "targets": [
-        "linux-aarch64",
-        "linux-x86_64"
-      ],
-      "upstream_url": "https://github.com/rustls/rustls",
-      "version": "0.23.45"
-    },
-    {
-      "distribution_role": "bundled runtime dependency",
-      "graph_memberships": [
+        },
         {
-          "graph": "installer",
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
-          "graph": "installer",
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
         }
@@ -8938,7 +9470,8 @@
       "name": "rustls",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "Apache-2.0 OR ISC OR MIT",
       "targets": [
@@ -9061,45 +9594,22 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
-          "graph": "runtime-backend",
+          "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
-          "graph": "runtime-backend",
+          "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
-        }
-      ],
-      "license_relative_paths": [
-        "by-package/cargo/rustls-webpki-0.103.15/LICENSE"
-      ],
-      "license_sha256": {
-        "by-package/cargo/rustls-webpki-0.103.15/LICENSE": "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a"
-      },
-      "name": "rustls-webpki",
-      "origin": "Cargo locked production graph",
-      "products": [
-        "runtime"
-      ],
-      "spdx": "ISC",
-      "targets": [
-        "linux-aarch64",
-        "linux-x86_64"
-      ],
-      "upstream_url": "https://github.com/rustls/webpki",
-      "version": "0.103.15"
-    },
-    {
-      "distribution_role": "bundled runtime dependency",
-      "graph_memberships": [
+        },
         {
-          "graph": "installer",
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
-          "graph": "installer",
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
         }
@@ -9113,7 +9623,8 @@
       "name": "rustls-webpki",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "ISC",
       "targets": [
@@ -9390,12 +9901,12 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/serde_json-1.0.149/LICENSE-APACHE",
-        "by-package/cargo/serde_json-1.0.149/LICENSE-MIT"
+        "by-package/cargo/serde_json-1.0.157/LICENSE-APACHE",
+        "by-package/cargo/serde_json-1.0.157/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/serde_json-1.0.149/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-        "by-package/cargo/serde_json-1.0.149/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        "by-package/cargo/serde_json-1.0.157/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+        "by-package/cargo/serde_json-1.0.157/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
       },
       "name": "serde_json",
       "origin": "Cargo locked production graph",
@@ -9411,7 +9922,7 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/serde-rs/json",
-      "version": "1.0.149"
+      "version": "1.0.157"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -9657,6 +10168,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -9670,7 +10191,8 @@
       "name": "signal-hook",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "Apache-2.0/MIT",
       "targets": [
@@ -9692,6 +10214,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -9705,7 +10237,8 @@
       "name": "signal-hook-mio",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -9760,6 +10293,39 @@
       ],
       "upstream_url": "https://github.com/vorner/signal-hook",
       "version": "1.4.8"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/simd-adler32-0.3.10/LICENSE.md"
+      ],
+      "license_sha256": {
+        "by-package/cargo/simd-adler32-0.3.10/LICENSE.md": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+      },
+      "name": "simd-adler32",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/mcountryman/simd-adler32",
+      "version": "0.3.10"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -10047,6 +10613,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -10060,7 +10636,8 @@
       "name": "static_assertions",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -10074,12 +10651,55 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/strict-num-0.1.1/LICENSE"
+      ],
+      "license_sha256": {
+        "by-package/cargo/strict-num-0.1.1/LICENSE": "3085885678bb161f6c472bbd331f66a2550b555eb76128f7f8247779128199c0"
+      },
+      "name": "strict-num",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "MIT",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/RazrFalcon/strict-num",
+      "version": "0.1.1"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
         },
         {
           "graph": "installer",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
         }
@@ -10093,7 +10713,8 @@
       "name": "strum",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT",
       "targets": [
@@ -10468,6 +11089,72 @@
       ],
       "upstream_url": "https://github.com/time-rs/time",
       "version": "0.1.9"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/tiny-skia-0.12.0/LICENSE"
+      ],
+      "license_sha256": {
+        "by-package/cargo/tiny-skia-0.12.0/LICENSE": "6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced"
+      },
+      "name": "tiny-skia",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "BSD-3-Clause",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/linebender/tiny-skia",
+      "version": "0.12.0"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/tiny-skia-path-0.12.0/LICENSE"
+      ],
+      "license_sha256": {
+        "by-package/cargo/tiny-skia-path-0.12.0/LICENSE": "6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced"
+      },
+      "name": "tiny-skia-path",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "BSD-3-Clause",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/linebender/tiny-skia/tree/master/path",
+      "version": "0.12.0"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -11287,6 +11974,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -11302,7 +11999,8 @@
       "name": "unicode-segmentation",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -11324,6 +12022,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -11339,7 +12047,8 @@
       "name": "unicode-truncate",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -11361,6 +12070,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -11376,7 +12095,8 @@
       "name": "unicode-width",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -11398,6 +12118,16 @@
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-x86_64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
         }
       ],
       "license_relative_paths": [
@@ -11413,7 +12143,8 @@
       "name": "unicode-width",
       "origin": "Cargo locked production graph",
       "products": [
-        "installer"
+        "installer",
+        "runtime"
       ],
       "spdx": "MIT OR Apache-2.0",
       "targets": [
@@ -11628,12 +12359,12 @@
         }
       ],
       "license_relative_paths": [
-        "by-package/cargo/url-2.5.8/LICENSE-APACHE",
-        "by-package/cargo/url-2.5.8/LICENSE-MIT"
+        "by-package/cargo/url-2.5.9/LICENSE-APACHE",
+        "by-package/cargo/url-2.5.9/LICENSE-MIT"
       ],
       "license_sha256": {
-        "by-package/cargo/url-2.5.8/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-        "by-package/cargo/url-2.5.8/LICENSE-MIT": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+        "by-package/cargo/url-2.5.9/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "by-package/cargo/url-2.5.9/LICENSE-MIT": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
       },
       "name": "url",
       "origin": "Cargo locked production graph",
@@ -11647,7 +12378,7 @@
         "linux-x86_64"
       ],
       "upstream_url": "https://github.com/servo/rust-url",
-      "version": "2.5.8"
+      "version": "2.5.9"
     },
     {
       "distribution_role": "bundled runtime dependency",
@@ -12368,6 +13099,39 @@
       "distribution_role": "bundled runtime dependency",
       "graph_memberships": [
         {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-aarch64"
+        },
+        {
+          "graph": "runtime-backend",
+          "role": "runtime-bundled",
+          "target": "linux-x86_64"
+        }
+      ],
+      "license_relative_paths": [
+        "by-package/cargo/zlib-rs-0.6.8/LICENSE"
+      ],
+      "license_sha256": {
+        "by-package/cargo/zlib-rs-0.6.8/LICENSE": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
+      },
+      "name": "zlib-rs",
+      "origin": "Cargo locked production graph",
+      "products": [
+        "runtime"
+      ],
+      "spdx": "Zlib",
+      "targets": [
+        "linux-aarch64",
+        "linux-x86_64"
+      ],
+      "upstream_url": "https://github.com/trifectatechfoundation/zlib-rs",
+      "version": "0.6.8"
+    },
+    {
+      "distribution_role": "bundled runtime dependency",
+      "graph_memberships": [
+        {
           "graph": "installer",
           "role": "runtime-bundled",
           "target": "linux-aarch64"
@@ -12478,22 +13242,92 @@
       ],
       "upstream_url": "https://pypi.org/project/posix_ipc/",
       "version": "user-resolved (not pinned in sdk/python/pyproject.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "libc",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/libc",
+      "version": "user-resolved (0.2 in sdk/rust/Cargo.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "saphyr-parser",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/saphyr-parser",
+      "version": "user-resolved (0.4.1 in sdk/rust/Cargo.toml and sdk/rust/codegen/Cargo.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "serde",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/serde",
+      "version": "user-resolved (1.0 in sdk/rust/Cargo.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "serde_json",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/serde_json",
+      "version": "user-resolved (1.0 in sdk/rust/Cargo.toml and sdk/rust/codegen/Cargo.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "sha2",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "MIT OR Apache-2.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/sha2",
+      "version": "user-resolved (0.10 in sdk/rust/codegen/Cargo.toml)"
+    },
+    {
+      "distribution_role": "not bundled with the R2Kernel Rust SDK source",
+      "excluded_reason": "Declared as a Cargo dependency of the Rust SDK source and downloaded by Cargo when the user builds; the SDK source contains no copy of this crate.",
+      "name": "unicode-ident",
+      "products": [
+        "rust-sdk-build-environment"
+      ],
+      "spdx": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "targets": [
+        "rust-build-environment"
+      ],
+      "upstream_url": "https://crates.io/crates/unicode-ident",
+      "version": "user-resolved (1.0 in sdk/rust/codegen/Cargo.toml)"
     }
   ],
-  "lockfile_sha256": {
-    "runtime/control/backend/Cargo.lock": "47ba4d6e22b336b4824978fe5c47b997625ebcffd3571a005ca8e875b5340085",
-    "runtime/control/backend/Cargo.toml": "6ff61c669fd061cf0f09ff1dac4ceabbf861dc15309fc1ee5a7d7dce386b69f7",
-    "runtime/control/frontend/package-lock.json": "0683485219026f540681523a7e4ac524e19205f50c5c1f3fc7a1c5f0569231e0",
-    "runtime/control/frontend/package.json": "f32394ba021db985bdd70db393fcdf661edf962cf0754cf2f3545059203119ed",
-    "runtime/control/frontend/vite.config.js": "2609f7e5c7c76d960d135e45c2653257319af0a73e568dfd9e53de23febeed1b",
-    "runtime/core/Cargo.lock": "8e78d01bdee828e8ebf6e1da8f06dde640a604c8fe3c502f1d2343f5b894e308",
-    "runtime/core/Cargo.toml": "0e05d2a084eaa2a513a4a3dbe545359e7575e8e2cdd227662541b29edff76617",
-    "sdk/cpp/CMakeLists.txt": "30ebf8dbc987708056bd41b06ee6c9e32faa876c64a71d8b303299068aecf6cc",
-    "sdk/python/pyproject.toml": "2dc1052803895a971da4162ec48e5b084cead5df0000ef4356ba31aaa8859a58",
-    "tools/installer-rust/Cargo.lock": "767f59eb3507c9eca6fe5d0674934cd0d5c69586104f21fb6cc1db266b4949d8",
-    "tools/installer-rust/Cargo.toml": "6e3c20b1d92c0269d29c854186fde5776d0c239fe30227541db4a785706a5272",
-    "tools/script_utils.py": "540fa59c71d835c4b5a91a3a1c13d53433fa45868ff9da84f5956a2e5fd3e0d0"
-  },
   "rust_toolchain_allowlist": [
     {
       "commit_hash": "59807616e1fa2540724bfbac14d7976d7e4a3860",
@@ -12554,18 +13388,18 @@
   ],
   "schema_version": 1,
   "source_file_sha256": {
-    "runtime/control/backend/Cargo.lock": "daa6d278ccf213ba91c5444ad074da63ce1d824edec3a2f971f31dfefe4e7f38",
-    "runtime/control/backend/Cargo.toml": "dd3fe6f3e5b3ab7400b45855f99e2dfc509a835e02771627ee90441886a2cec4",
-    "runtime/control/frontend/package-lock.json": "e1aae868c364a75a887e098f2a3c505a16379a5427a960dcf744b06581f65da5",
-    "runtime/control/frontend/package.json": "efe5bb5dae91ce627faedf82e4626b51f35764b3e84e8a397766e85721d6f027",
-    "runtime/control/frontend/vite.config.js": "a77d7b9ed0ce3e8afed82f4e39c75b9488774b235586639661c0b1433912ea34",
-    "runtime/core/Cargo.lock": "f58594102d393aa1227ccf7baf4813189a3a90a71428623c5afbdfd2f0e98ff2",
-    "runtime/core/Cargo.toml": "01c4d69250a9082a0333288f631c8df2079a2807607185d8a613f1f74ad4d6d6",
-    "sdk/cpp/CMakeLists.txt": "84ff0c5be918d2028d2763a959bcd2da72d6d015c692959013cdb22befdf3de2",
-    "sdk/python/pyproject.toml": "fbb1c8aa762df5f666e49ebd76228c3ccd86ffc61bb9a2c47ce4024b2ce2d79a",
-    "tools/installer-rust/Cargo.lock": "f15fbd0a54dc1b7ad439b922feec9395b56399acd0a9806e288015feb7680942",
+    "runtime/control/backend/Cargo.lock": "ed15a92e145a36109a75a815616abcc30206e9f0efdce2e011fb3d89f2cb02ca",
+    "runtime/control/backend/Cargo.toml": "43219b55fc9e8a649d1ce21cba2c5329051b44ec8fe1c558206b488eb89ba129",
+    "runtime/control/frontend/package-lock.json": "513cc04f4635568a0226cd389f9bbb6ed19a4a38e6535274b2cad8515b21cb7d",
+    "runtime/control/frontend/package.json": "8829256b99953dc1b31fed61c03c445ee0a5a1aee92305f9b586d897c4736e85",
+    "runtime/control/frontend/vite.config.js": "0de69ed9ca52b433674324aa2765b03808dcb8391a9154e8e704ec6110f14b2d",
+    "runtime/core/Cargo.lock": "4f84bc0811e5f3a931614811f9840651647379c8c0ad3f3792473dcd8400be7b",
+    "runtime/core/Cargo.toml": "6703fee3ace20b28810d41bab3aa553a82ab48138a334890fa0d0bfa3e0c4841",
+    "sdk/cpp/CMakeLists.txt": "86a4e9ce19fce6c87169fe794fff60ededc8bc77324cf6c6f6bbced61d0a0276",
+    "sdk/python/pyproject.toml": "dedb6a9a83e177bb00abcebd38e608dca45e356226b53b943d97007ba07f0b66",
+    "tools/installer-rust/Cargo.lock": "095c337b9adb45b1436f6155f97ca665f8a42e0cf092c14b3278335768a0559f",
     "tools/installer-rust/Cargo.toml": "2013756c2178ecea62c2d4815d649f2a4d0e40668a08fced6a1643c2148f54ae",
-    "tools/script_utils.py": "1a2c8b955c9eb49bc98e8c3326c7586e915860f5a93451bc61242c5b1d76af4c"
+    "tools/script_utils.py": "b65f56411f5f8e4c76900cfcbd0f6ab6a076fab13c9afd113acfd7135a78a940"
   },
   "source_lockfiles": {
     "cpp": "tools/script_utils.py",

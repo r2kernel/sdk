@@ -11,7 +11,7 @@ from r2kernel.contract.loader import (
     load_component_spec,
     load_api_contract_spec,
 )
-from .model import ManifestError, _unique
+from .model import ManifestError, UNRESOLVED_VISIBILITY, _unique
 
 if TYPE_CHECKING:
     from .model import InterfaceDeclaration, SubsystemManifest
@@ -26,6 +26,8 @@ def _validate_role_endpoint_policy(manifest: SubsystemManifest) -> None:
     if manifest.role == "gateway":
         for section, interfaces in (("provides", manifest.provides), ("requires", manifest.requires)):
             for interface_name, declaration in interfaces.items():
+                if declaration.visibility == UNRESOLVED_VISIBILITY:
+                    continue
                 field_name = f"{section}.{interface_name}"
                 non_control = tuple(
                     endpoint_kind
@@ -85,6 +87,8 @@ def _validate_role_endpoint_policy(manifest: SubsystemManifest) -> None:
     )
     for section, interfaces in declarations:
         for interface_name, declaration in interfaces.items():
+            if declaration.visibility == UNRESOLVED_VISIBILITY:
+                continue
             explicit_controls = declaration.endpoints.get("controls", ())
             if explicit_controls:
                 raise ManifestError(

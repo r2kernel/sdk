@@ -1,0 +1,9 @@
+version: 1
+id: component.platform_executor.v1
+kind: component
+name: Platform Executor Component
+description: Coordinates contracted actions, resource ownership and task recovery on a platform.
+conformance_apis:
+  - api.platform.v1
+spatial:
+  participation: none

@@ -1,0 +1,13 @@
+version: 1
+id: action.tutorial.cleaner.gripper.v1
+kind: action
+type: task
+description: Close the cleaner gripper when value is true or open it when false.
+effect: physical
+input: msg.core.common.primitive.v1/BoolValue
+result: msg.core.common.primitive.v1/BoolValue
+feedback: msg.core.common.primitive.v1/Empty
+semantics:
+  preconditions: The gripper is available.
+  completion: A true result confirms the requested gripper action succeeded.
+  cancel: Cancel before dispatch. After dispatch wait for the gripper response without replaying it.

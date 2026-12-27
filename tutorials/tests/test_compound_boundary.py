@@ -23,6 +23,17 @@ APP_NAMES = {
     "radar": "app.cleaner.radar",
     "learned-radar": "app.cleaner.learned_radar",
 }
+DRIVE = "action.mobility.drive_reference.v1"
+CLEANER_ACTIONS = {name: f"action.tutorial.cleaner.{name}.v1" for name in (
+    "navigate", "arm", "gripper", "dispose", "scan", "pose",
+)}
+COLLECTION = {CLEANER_ACTIONS[name] for name in ("arm", "gripper", "dispose")}
+EXPECTED = {
+    "teleop": COLLECTION | {DRIVE},
+    "radar": COLLECTION | {CLEANER_ACTIONS["navigate"], CLEANER_ACTIONS["scan"], CLEANER_ACTIONS["pose"]},
+    "learned-radar": COLLECTION | {DRIVE, CLEANER_ACTIONS["pose"], CLEANER_ACTIONS["scan"]},
+}
+EXECUTOR = "component.cleaner_executor"
 
 
 def load_yaml(path: Path) -> dict:
@@ -39,13 +50,17 @@ def standard_contract_path(contract: str) -> Path:
 class CompoundBoundaryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.spec_environment = patch.dict("os.environ", {"R2KERNEL_CONTRACT_SPEC_ROOTS": str(TUTORIALS / "spec")})
-        cls.spec_environment.start()
-        cls.addClassCleanup(cls.spec_environment.stop)
         cls.deployments = {
             name: load_yaml(DEPLOYMENTS / f"{name}.deployment.yaml")
             for name in APP_NAMES
         }
+        # The installed packages must resolve independently of the tutorial source dictionary.
+        with patch.dict("os.environ", {"R2KERNEL_CONTRACT_SPEC_ROOTS": ""}):
+            cls.resolved = {
+                (name, directory): load_deployment_manifest(directory / f"{name}.deployment.yaml")
+                for name in APP_NAMES
+                for directory in (DEPLOYMENTS, DEPLOYMENTS / "dev")
+            }
 
     def test_tutorials_share_one_platform_and_differ_only_by_app(self) -> None:
         reference_name = "teleop"
@@ -76,19 +91,40 @@ class CompoundBoundaryTest(unittest.TestCase):
                 self.assertEqual(reference_instances, non_app_instances)
                 self.assertEqual(reference_bindings, non_app_bindings)
 
-    def test_apps_use_only_compound_exported_apis(self) -> None:
-        for name, deployment in self.deployments.items():
+    def test_apps_use_one_compound_export_and_select_their_actions(self) -> None:
+        for (name, directory), deployment in self.resolved.items():
             app = APP_NAMES[name]
             app_bindings = {
-                source: value["to"]
-                for source, value in deployment["bindings"].items()
-                if source.startswith(f"{app}.")
+                source.interface: target.format()
+                for source, target in deployment.bindings.items()
+                if source.subsystem == app
             }
-            with self.subTest(deployment=name):
-                self.assertTrue(app_bindings)
-                self.assertTrue(
-                    all(target.startswith("compound.cleaner.") for target in app_bindings.values())
-                )
+            with self.subTest(deployment=name, directory=directory):
+                self.assertEqual(app_bindings, {"platform": "compound.cleaner.platform"})
+                manifest = deployment.subsystems[app]
+                self.assertEqual(set(manifest.requires), {"platform"})
+                self.assertEqual(set(manifest.action_requirements["platform"]["required"]), EXPECTED[name])
+                binding = deployment.resolve(app, "platform")
+                self.assertEqual(binding.contract, "api.platform.v1")
+                self.assertEqual(binding.target_subsystem, EXECUTOR)
+                self.assertEqual(binding.provider_interface, "platform_executor")
+
+    def test_robot_stage_and_full_deployments_share_the_executor(self) -> None:
+        robot = load_deployment_manifest(DEPLOYMENTS / "stages" / "robot.deployment.yaml")
+        executor = robot.instances[EXECUTOR]
+        self.assertEqual(executor.slots, {"platform_executor": "platform_executor"})
+        entries = executor.manifest.platform_catalog
+        self.assertEqual(set(entries), set().union(*EXPECTED.values()))
+        self.assertEqual(entries[DRIVE]["resources"], ("base_drive",))
+        self.assertEqual(entries[CLEANER_ACTIONS["navigate"]]["resources"], ("base_drive",))
+        self.assertEqual(entries[CLEANER_ACTIONS["dispose"]]["effect"], "irreversible")
+        for name in APP_NAMES:
+            deployment = self.resolved[name, DEPLOYMENTS]
+            self.assertEqual(deployment.instances[EXECUTOR], executor)
+            self.assertEqual(
+                {k: v for k, v in deployment.bindings.items() if k.subsystem != APP_NAMES[name]},
+                robot.bindings,
+            )
 
     def test_compound_never_binds_to_a_gateway(self) -> None:
         for name, deployment in self.deployments.items():
@@ -114,7 +150,9 @@ class CompoundBoundaryTest(unittest.TestCase):
             all(item["contract"].startswith("component.") for item in compound["requires"].values())
         )
         exported = compound["exports"]
-        self.assertTrue(exported)
+        self.assertEqual(exported, {
+            "platform": {"contract": "api.platform.v1", "from": {"requirement": "executor"}}
+        })
         for declaration in exported.values():
             self.assertNotIn("capability", declaration)
             self.assertTrue(declaration["contract"].startswith("api."))
@@ -141,6 +179,7 @@ class CompoundBoundaryTest(unittest.TestCase):
             "component.gripper",
             "component.perception",
             "component.incinerator",
+            EXECUTOR,
         )
         for name in component_names:
             manifest = load_yaml(TUTORIALS / "subsystems" / name / "subsystem.yaml")
@@ -156,14 +195,23 @@ class CompoundBoundaryTest(unittest.TestCase):
                 else:
                     self.assertEqual(len(provided), 1)
 
-    def test_only_private_digital_io_contract_is_package_local(self) -> None:
+    def test_tutorial_api_and_actions_stay_local_and_match_package_copies(self) -> None:
         relative = Path("apis/api/tutorial/gateway/device_gateway/digital_io/v1.yaml")
+        local_actions = {Path("actions/action/tutorial/cleaner") / name / "v1.yaml" for name in CLEANER_ACTIONS}
         self.assertEqual(
-            [path.relative_to(TUTORIALS / "spec") for path in (TUTORIALS / "spec").rglob("*.yaml")],
-            [relative],
+            {path.relative_to(TUTORIALS / "spec") for path in (TUTORIALS / "spec").rglob("*.yaml")},
+            local_actions | {relative},
         )
-        self.assertFalse((STANDARD_SPEC_ROOT / relative).exists())
-        self.assertFalse((SDK_PYTHON / "r2kernel" / "specs" / relative).exists())
+        for spec in local_actions | {relative}:
+            self.assertFalse((STANDARD_SPEC_ROOT / spec).exists())
+            self.assertFalse((SDK_PYTHON / "r2kernel" / "specs" / spec).exists())
+        packages = {APP_NAMES[name]: required for name, required in EXPECTED.items()}
+        packages[EXECUTOR] = set().union(*EXPECTED.values())
+        for package, actions in packages.items():
+            root = TUTORIALS / "subsystems" / package / "spec"
+            for action in actions - {DRIVE}:
+                spec = Path("actions", *action.split(".")).with_suffix(".yaml")
+                self.assertEqual((TUTORIALS / "spec" / spec).read_bytes(), (root / spec).read_bytes())
 
     def test_apps_use_only_standard_dictionary_exports(self) -> None:
         robot = load_yaml(TUTORIALS / "robot" / "r2kernel.robot.yaml")
@@ -181,51 +229,41 @@ class CompoundBoundaryTest(unittest.TestCase):
                     declaration["contract"],
                 )
 
-    def test_body_motion_app_api_uses_procedure_and_component_export(self) -> None:
-        contract = "api.locomotion.velocity_reference.v1"
-        expected_deployments = (
-            DEPLOYMENTS / "teleop.deployment.yaml",
-            DEPLOYMENTS / "learned-radar.deployment.yaml",
-            DEPLOYMENTS / "dev" / "teleop.deployment.yaml",
-            DEPLOYMENTS / "dev" / "learned-radar.deployment.yaml",
-        )
+    def test_drive_session_uses_mobile_velocity_control(self) -> None:
+        contract = "api.locomotion.velocity.v1"
         api = load_yaml(standard_contract_path(contract))
         component = load_yaml(
             STANDARD_SPEC_ROOT / "components" / "component" / "mobile_base" / "odometry" / "v2.yaml"
         )
         self.assertEqual(api["id"], contract)
-        self.assertFalse(api.get("controls"))
+        controls = {item["topic"]: item for item in api["controls"]}
+        command = controls["velocity_command"]
+        self.assertEqual(command["timing_support"], "required")
+        self.assertEqual(command["request"], "msg.locomotion.velocity.v1/VelocityCommand")
+        self.assertEqual(command["response"], "msg.locomotion.velocity.v1/CommandAck")
         procedures = {item["name"]: item for item in api["procedures"]}
-        self.assertEqual(
-            procedures["set_velocity_reference"]["request"],
-            "msg.locomotion.velocity.v1/VelocityCommand",
-        )
-        self.assertEqual(
-            procedures["set_velocity_reference"]["response"],
-            "msg.locomotion.velocity.v1/CommandAck",
-        )
         self.assertEqual(procedures["stop"]["request"], "msg.locomotion.velocity.v1/StopRequest")
         self.assertIn(contract, component["conformance_apis"])
 
-        for deployment_path in expected_deployments:
-            with self.subTest(deployment=deployment_path.name, path=deployment_path.parent.name):
-                deployment = load_deployment_manifest(deployment_path)
-                for app_name in ("app.cleaner.teleop", "app.cleaner.learned_radar"):
-                    if app_name not in deployment.subsystems:
-                        continue
-                    app = deployment.subsystems[app_name]
-                    self.assertEqual(app.requires["body_motion"].contract, contract)
-                    resolved = deployment.resolve(app_name, "body_motion")
-                    self.assertEqual(resolved.contract, contract)
+        for (name, directory), deployment in self.resolved.items():
+            if DRIVE not in EXPECTED[name]:
+                continue
+            with self.subTest(deployment=name, directory=directory):
+                action = deployment.subsystems[EXECUTOR].platform_catalog[DRIVE]
+                self.assertEqual(action["type"], "session")
+                self.assertEqual(action["input"], command["request"])
+                for consumer, requirement in ((EXECUTOR, "mobility"), ("component.localizer", "odometry")):
+                    resolved = deployment.resolve(consumer, requirement)
+                    self.assertEqual(resolved.contract, component["id"])
                     self.assertEqual(resolved.target_subsystem, "component.mobile")
                     self.assertEqual(resolved.provider_interface, "mobile_base")
 
-    def test_app_drive_uses_procedure_api_without_control_facade(self) -> None:
+    def test_app_does_not_send_component_controls_or_velocity_procedures(self) -> None:
         app_code = (TUTORIALS / "lib" / "app_base.py").read_text()
         self.assertNotIn("def control(", app_code)
         self.assertNotIn("transact_bound_control", app_code)
-        self.assertIn('"set_velocity_reference"', app_code)
-        self.assertIn('request_type=VELOCITY_COMMAND', app_code)
+        self.assertNotIn('"set_velocity_reference"', app_code)
+        self.assertNotIn('request_type=VELOCITY_COMMAND', app_code)
         self.assertNotIn("period_ms=", app_code)
         self.assertNotIn("timing={", app_code)
 
@@ -289,6 +327,16 @@ class CompoundBoundaryTest(unittest.TestCase):
                 deployment["bindings"]["component.incinerator.timed_digital_output"]["to"],
                 "gateway.device_gateway.timed_digital_output",
             )
+            self.assertEqual(
+                deployment["bindings"]["component.incinerator.speaker"]["to"],
+                "gateway.device_gateway.speaker",
+            )
+        # A robot without a speaker still burns.
+        self.assertEqual(
+            component["requires"]["speaker"],
+            {"contract": "api.media.speaker.v1", "cardinality": "one", "required": False},
+        )
+        self.assertEqual(gateway["provides"]["speaker"]["contract"], "api.media.speaker.v1")
 
 
 if __name__ == "__main__":

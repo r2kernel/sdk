@@ -29,6 +29,8 @@ public:
 struct InterfaceDeclaration {
     std::string name;
     std::string contract;
+    // public or internal. load_deployment_manifest sets "unresolved" on an
+    // interface nothing is bound to when its public contract is unknown here.
     std::string visibility = "public";
     bool required = true;
     std::string cardinality = "one";

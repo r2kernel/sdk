@@ -303,7 +303,13 @@ Subsystem::Subsystem(SubsystemOptions options)
     // Initialize the function-local registry before this object's destructor
     // is registered, so static Subsystem instances unregister before it ends.
     (void)subsystem_initialization_registry();
-    config_ = detail::load_subsystem_config(user_data_path_);
+    std::filesystem::path packaged_config;
+    if (user_data_path_.empty()) {
+        auto user_data = detail::default_user_data();
+        user_data_path_ = std::move(user_data.folder);
+        packaged_config = std::move(user_data.packaged_config);
+    }
+    config_ = detail::load_subsystem_config(user_data_path_, packaged_config);
     // The launcher's package spec roots are searched before the installed dictionary.
     validate_package_spec_roots(caller_package_spec_roots());
     const auto construction_context = schema_roots_ ? std::make_shared<SchemaContext>(*schema_roots_)
@@ -373,6 +379,8 @@ Subsystem::Subsystem(SubsystemOptions options)
         if (const auto deployment = deployment_manifest_location(options.deployment_manifest_path, manifest.path)) {
             deployment_manifest_ = parse_deployment_manifest(*deployment);
             (void)required_bindings_for_subsystem(subsystem_manifest_, *deployment_manifest_);
+            for (const auto& warning : unresolved_interface_warnings(*deployment_manifest_))
+                logger_.warning(kLifecycleTag, warning);
         } else if (const auto waiting = unbound_required_interfaces(subsystem_manifest_, launch_bindings_);
                    !waiting.empty()) {
             logger_.warning(kLifecycleTag, "Subsystem " + name_ + " is waiting for runtime binding(s): " + waiting);

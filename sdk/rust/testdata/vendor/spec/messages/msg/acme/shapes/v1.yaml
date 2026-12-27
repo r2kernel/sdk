@@ -1,0 +1,31 @@
+version: 1
+id: msg.acme.shapes.v1
+kind: message_set
+description: Every type of the dictionary.
+messages:
+  Shape:
+    fields:
+    - {name: flag, type: bool}
+    - {name: small, type: uint8}
+    - {name: medium, type: uint16}
+    - {name: signed, type: int32}
+    - {name: unsigned, type: uint32}
+    - {name: long, type: int64}
+    - {name: single, type: float32}
+    - {name: precise, type: float64}
+    - {name: label, type: string}
+    - {name: data, type: bytes}
+    - {name: covariance, type: 'array<float64, 36>'}
+    - {name: flags, type: 'array< bool , 3 >', optional: true}
+    - {name: small_array, type: 'array<uint8, 4>'}
+    - {name: labels, type: string_array}
+    - {name: samples, type: 'vector< int64 >', optional: true}
+    - {name: raw, type: vector<uint8>}
+    - {name: corners, type: Corner_array}
+  Corner:
+    fields:
+    - {name: x, type: float32, optional: true}
+    - {name: y, type: float32, optional: true}
+  Nothing:
+    description: Has no fields.
+    fields: []

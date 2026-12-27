@@ -1,0 +1,85 @@
+version: 1
+id: api.motion.articulated.power.v1
+kind: api_contract
+name: Articulated Power API Contract
+description: >-
+  Drive power state and drive enable of an articulated device. Every procedure
+  returns at once; the caller follows the state.
+events:
+- topic: joint_drive_state
+  type: msg.motion.articulated.power.v1/JointDriveState
+  direction: publish
+  description: Drive power of the device, on every change and periodically between.
+  semantics:
+    observation: provider_sample
+    delivery: best_effort_latest
+    fanout: allowed
+procedures:
+- name: get_joint_drive_state
+  description: >-
+    Current drive power state.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.motion.articulated.power.v1/JointDriveState
+  timing_support: none
+  semantics:
+    idempotency: read_only
+    side_effects: none
+- name: enable_joint_drive
+  description: >-
+    Turns the joint drives on. The device holds its measured position and no
+    earlier motion starts. Changes nothing when the drives are already on.
+  request: msg.motion.articulated.power.v1/JointDriveRequest
+  response: msg.motion.articulated.power.v1/JointDriveResult
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: powers_joint_drives
+- name: disable_joint_drive
+  description: >-
+    Turns the joint drives off. Refused with not_at_rest while the device moves.
+    Changes nothing when the drives are already off.
+  request: msg.motion.articulated.power.v1/JointDriveRequest
+  response: msg.motion.articulated.power.v1/JointDriveResult
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: unpowers_joint_drives
+- name: clear_joint_drive_fault
+  description: >-
+    Clears a latched drive fault. Leaves the drives off and releases no
+    protective or emergency stop.
+  request: msg.motion.articulated.power.v1/JointDriveRequest
+  response: msg.motion.articulated.power.v1/JointDriveResult
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: clears_drive_fault
+frames:
+  policy: endpoint_declared
+  dynamic_frames: owning_message_only
+timing:
+  clock_domain: r2kernel_sync
+  event_envelope:
+    observed: observed_at_sync_ns
+    published: published_at_sync_ns
+    received: received_at_sync_ns
+  control_envelope:
+    generated: generated_at_sync_ns
+    sent: sent_at_sync_ns
+    execute: execute_at_sync_ns
+    valid_until: valid_until_sync_ns
+state_model:
+  owner: provider
+  lifecycle: runtime_managed
+failure_semantics:
+  transport: runtime_status
+  domain: endpoint_response
+authority:
+  owner: provider
+  command_arbitration: exclusive_required_binding
+limits:
+  source: provider
+  enforcement: provider
+conformance:
+  level: public
+  payload_time: runtime_envelope

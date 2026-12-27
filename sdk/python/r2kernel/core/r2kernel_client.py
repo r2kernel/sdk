@@ -93,6 +93,9 @@ class R2KernelClient:
     def set_lifecycle_transition_handler(self, handler: Callable[[dict[str, Any]], None] | None) -> None:
         self._event.set_lifecycle_transition_handler(handler)
 
+    def set_platform_release_handler(self, handler: Callable[[dict[str, Any]], None] | None) -> None:
+        self._event.set_platform_release_handler(handler)
+
     def publish_event(
         self,
         *,

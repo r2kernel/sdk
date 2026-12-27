@@ -1,0 +1,12 @@
+kind: platform_catalog
+version: 1
+entries:
+  - id: action.material.transfer.v1
+    provider: conveyor
+    resources: [conveyor, transfer_zone]
+  - id: action.cell.workpiece_presence.v1
+    provider: conveyor
+    resources: []
+  - id: action.cell.mode.v1
+    provider: conveyor
+    resources: [transfer_zone]

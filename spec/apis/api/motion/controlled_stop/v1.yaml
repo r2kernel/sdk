@@ -1,0 +1,65 @@
+version: 1
+id: api.motion.controlled_stop.v1
+kind: api_contract
+name: Controlled Stop API Contract
+description: >-
+  Bring one controller to rest once, hold it there and confirm it by
+  measurement. Not a safety function and no replacement for an emergency stop.
+events:
+- topic: controlled_stop_state
+  type: msg.motion.controlled_stop.v1/ControlledStopState
+  direction: publish
+  description: State of the stop, on every change and periodically between.
+  semantics:
+    observation: provider_sample
+    delivery: best_effort_latest
+    fanout: allowed
+procedures:
+- name: begin_controlled_stop
+  description: >-
+    Begins the stop and returns at once. A repeated or later request changes
+    nothing. Only a controller restart ends the stop.
+  request: msg.motion.controlled_stop.v1/BeginControlledStopRequest
+  response: msg.motion.controlled_stop.v1/ControlledStopState
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: stops_and_latches_motion
+- name: get_controlled_stop_state
+  description: >-
+    Current state of the stop.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.motion.controlled_stop.v1/ControlledStopState
+  timing_support: none
+  semantics:
+    idempotency: read_only
+    side_effects: none
+frames:
+  policy: endpoint_declared
+  dynamic_frames: owning_message_only
+timing:
+  clock_domain: r2kernel_sync
+  event_envelope:
+    observed: observed_at_sync_ns
+    published: published_at_sync_ns
+    received: received_at_sync_ns
+  control_envelope:
+    generated: generated_at_sync_ns
+    sent: sent_at_sync_ns
+    execute: execute_at_sync_ns
+    valid_until: valid_until_sync_ns
+state_model:
+  owner: provider
+  lifecycle: runtime_managed
+failure_semantics:
+  transport: runtime_status
+  domain: endpoint_response
+authority:
+  owner: provider
+  command_arbitration: exclusive_required_binding
+limits:
+  source: provider
+  enforcement: provider
+conformance:
+  level: public
+  payload_time: runtime_envelope

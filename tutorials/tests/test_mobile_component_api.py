@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -51,6 +52,27 @@ class RecordingRuntime:
 
 
 class MobileComponentApiTest(unittest.TestCase):
+    def test_stop_closes_the_servers_before_it_stops_the_drive(self) -> None:
+        component, order = self._component(), Mock()
+        for name in ("stop_control_server", "stop_procedure_server", "stop_event_transport", "_stop_idle_odometry", "_stop_drive"):
+            setattr(component, name, getattr(order, name))
+        self.assertTrue(component.on_stop())
+        names = [call[0] for call in order.mock_calls]
+        stopped = names.index("_stop_drive")
+        self.assertLess(max(names.index("stop_control_server"), names.index("stop_procedure_server")), stopped)
+        self.assertLess(stopped, names.index("stop_event_transport"))
+
+    def test_idle_odometry_reaches_late_subscribers_without_reissuing_motion(self) -> None:
+        component = self._component()
+        component._idle_period_s = 0.2
+        component._idle_stop = Mock()
+        component._idle_stop.wait.side_effect = [False, False, True]
+        component._publish_odometry = Mock(side_effect=lambda: component._last_command.update(vx=0.4))
+        component._send_base_velocity = Mock()
+        component._idle_odometry()
+        component._publish_odometry.assert_called_once_with()
+        component._send_base_velocity.assert_not_called()
+
     def test_mobile_base_component_contracts_include_control_free_reference_api(self) -> None:
         api_path = ROOT / "spec" / "apis" / "api" / "locomotion" / "velocity_reference" / "v1.yaml"
         api = load_yaml(api_path)
@@ -396,6 +418,7 @@ class MobileComponentApiTest(unittest.TestCase):
     @staticmethod
     def _component() -> MobileControllerSubsystem:
         component = MobileControllerSubsystem.__new__(MobileControllerSubsystem)
+        component._odometry_lock = threading.Lock()
         component._binding = "actuator_servo"
         component._enabled = True
         component._paused = False

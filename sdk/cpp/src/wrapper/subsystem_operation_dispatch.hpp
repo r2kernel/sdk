@@ -321,11 +321,21 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                 }
             };
 
-            if (!ensure_topics()) {
+            const auto refuse = [&](const char* error_code, const char* error_message) {
                 operation_response.ok = false;
                 operation_response.accepted = false;
-                operation_response.error_code = "resource_exhausted";
-                operation_response.error_message = "failed to allocate operation topics";
+                operation_response.error_code = error_code;
+                operation_response.error_message = error_message;
+            };
+            if (!ensure_topics()) {
+                // terminate() refuses further topics as well.
+                bool is_open;
+                {
+                    std::lock_guard<std::mutex> lock(lifecycle_state->operation_mutex);
+                    is_open = admission.can_launch();
+                }
+                if (is_open) refuse("resource_exhausted", "failed to allocate operation topics");
+                else refuse("unavailable", "operation server is not running");
             } else {
                 // As the Python provider: queued and running are record states
                 // (start reply, query) and are not published as state events.
@@ -348,9 +358,16 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                     [this, operation, handler, publish_state, publish_feedback, publish_result, complete, lifecycle_state, worker]() mutable {
                         OperationWorkerActivity worker_activity(lifecycle_state.get());
                         struct Finish {
+                            SubsystemLifecycleState& state;
                             OperationWorker* worker;
-                            ~Finish() { worker->finished.store(true, std::memory_order_release); }
-                        } finish{worker};
+                            ~Finish() {
+                                {
+                                    std::lock_guard<std::mutex> lock(state.operation_mutex);
+                                    worker->finished.store(true, std::memory_order_release);
+                                }
+                                state.operation_work_ended.notify_all();
+                            }
+                        } finish{*lifecycle_state, worker};
                         OperationHandler owned_handler;
                         owned_handler.swap(handler);
                         r2kernel::core::detail::CallbackAuthorityScope authority(operation->host_authority);
@@ -368,10 +385,15 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                         // As the Python _run_operation: an Operation canceled
                         // before its handler starts ends canceled without
                         // running it; otherwise it is running (not published).
+                        // It does not start after terminate() began either.
                         bool canceled_before_start;
                         {
+                            std::lock_guard<std::mutex> lock(lifecycle_state->flight_mutex);
+                            canceled_before_start = lifecycle_state->is_terminating();
+                        }
+                        {
                             std::lock_guard<std::mutex> lock(heartbeat_state_mutex_);
-                            canceled_before_start = operation->cancel_requested;
+                            canceled_before_start = canceled_before_start || operation->cancel_requested;
                             if (!canceled_before_start) {
                                 operation->state = "running";
                                 operation->updated_ts = now_ns();
@@ -446,17 +468,18 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                     operation_response.operation_id = operation->operation_id;
                     operation_response.state = "queued";
                 } else {
-                    {
-                        std::lock_guard<std::mutex> lock(heartbeat_state_mutex_);
-                        const auto it = operation_records_.find(operation->operation_id);
-                        if (it != operation_records_.end() && it->second == operation)
-                            operation_records_.erase(it);
-                    }
-                    operation_response.ok = false;
-                    operation_response.accepted = false;
-                    operation_response.error_code = "unavailable";
-                    operation_response.error_message = "operation server is not running";
+                    refuse("unavailable", "operation server is not running");
                 }
+            }
+            if (!operation_response.accepted) {
+                // Nothing waits for a refused Operation.
+                {
+                    std::lock_guard<std::mutex> lock(heartbeat_state_mutex_);
+                    const auto it = operation_records_.find(operation->operation_id);
+                    if (it != operation_records_.end() && it->second == operation)
+                        operation_records_.erase(it);
+                }
+                lifecycle_state->operation_completed.notify_all();
             }
         }
     }

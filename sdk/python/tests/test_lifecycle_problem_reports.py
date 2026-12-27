@@ -23,7 +23,9 @@ class _Lifecycle(_LifecycleMixin):
         self._termination_entry = threading.local()
         self._logger = Logger(name=f"lifecycle-problems-{id(self)}", log_file_folder=log_dir,
                               flag_use_console=False, flag_use_file=False)
-        self._runtime = SimpleNamespace(send_lifecycle_status=lambda: None)
+        nothing = lambda: None  # noqa: E731
+        self._runtime = SimpleNamespace(send_lifecycle_status=nothing, admit_handlers=nothing,
+                                        refuse_handlers=nothing, wait_for_handlers=nothing)
 
     @property
     def logger(self) -> Logger:

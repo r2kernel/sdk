@@ -20,6 +20,9 @@ def robot_cleaner_root(file: str) -> Path:
 
 
 def clamp(value: float, lower: float, upper: float) -> float:
+    # min() and max() would turn NaN into the upper limit, which is full speed.
+    if not math.isfinite(value):
+        raise ValueError(f"expected a finite number, got {value}")
     return max(lower, min(upper, value))
 
 

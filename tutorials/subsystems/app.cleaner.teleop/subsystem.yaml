@@ -11,22 +11,16 @@ application:
       - tutorial.robot_cleaner.cleaner_2d.v1
 
 requires:
-  body_motion:
-    contract: api.locomotion.velocity_reference.v1
+  platform:
+    contract: api.platform.v1
     cardinality: one
     required: true
-  manipulation:
-    contract: api.motion.articulated.trajectory.v1
-    cardinality: one
-    required: true
-  gripper:
-    contract: api.end_effector.gripper.v1
-    cardinality: one
-    required: true
-  trash_disposal:
-    contract: api.actuation.trigger.v1
-    cardinality: one
-    required: true
+    actions:
+      required:
+        - action.mobility.drive_reference.v1
+        - action.tutorial.cleaner.arm.v1
+        - action.tutorial.cleaner.gripper.v1
+        - action.tutorial.cleaner.dispose.v1
 
 provides:
   app_status:

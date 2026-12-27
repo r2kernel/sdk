@@ -48,10 +48,21 @@ void Subsystem::stop_control_dispatch_server() {
 ControlResponse Subsystem::dispatch_control_request(ControlRequest request) {
     CodecCallbackActivity activity(codec_lifecycle_mutex_, active_codec_callbacks_);
     if (!activity) throw std::runtime_error("Control dispatch unavailable during codec initialization");
+    // Also refuses while on_terminate() runs: a late command must not move an
+    // output that the hook just made safe. Operations have their own admission.
+    const HandlerAdmission admission(subsystem_lifecycle_lock(this));
+    const auto refusal = [this](std::uint16_t status, const std::string& text) {
+        ControlResponse response;
+        response.timestamp_ns = now_ns();
+        response.status = status;
+        response.payload.assign(text.begin(), text.end());
+        return response;
+    };
 
     const auto named_publication = std::atomic_load(&acknowledged_codec_diagnostics_)->dispatch->acquire();
     const auto named_raw = named_publication->raw_endpoints.find(request.topic);
     if (named_publication->raw_endpoints_enabled && named_raw != named_publication->raw_endpoints.end()) {
+        if (!admission) return refusal(1, {});
         const auto handler = named_raw->second;
         return handler(std::move(request));
     }
@@ -63,12 +74,19 @@ ControlResponse Subsystem::dispatch_control_request(ControlRequest request) {
         return response;
     }
     if (starts_with(request.topic, kTypedProcedureTopicPrefix)) {
+        if (!admission) return refusal(1, kProcedureServerStopped);
         return handle_typed_procedure_request(
             request,
             request.topic.substr(std::char_traits<char>::length(kTypedProcedureTopicPrefix))
         );
     }
     if (request.topic == "procedure.call") {
+        if (!admission) {
+            const auto request_id = json_string_field_local(std::string(request.payload.begin(), request.payload.end()), "request_id");
+            return refusal(0, "{\"request_id\":\"" + json_escape(request_id.value_or(""))
+                + "\",\"ok\":false,\"result\":null,\"error_code\":\"unavailable\",\"error_message\":\""
+                + kProcedureServerStopped + "\"}");
+        }
         return handle_procedure_request(request);
     }
     if (starts_with(request.topic, kTypedOperationStartTopicPrefix)) {
@@ -92,6 +110,7 @@ ControlResponse Subsystem::dispatch_control_request(ControlRequest request) {
     if (request.topic == "operation.query") {
         return handle_operation_query_request(request);
     }
+    if (!admission) return refusal(1, {});
     const auto publication = std::atomic_load(&acknowledged_codec_diagnostics_)->dispatch;
     const auto dispatch = publication->acquire();
     const auto endpoint = dispatch->endpoints.find(request.topic);
@@ -339,7 +358,7 @@ ControlResponse Subsystem::handle_typed_procedure_request(const ControlRequest& 
     response.status = 1;
     try {
         if (!procedure_server_enabled_) {
-            throw std::runtime_error("procedure server is not running");
+            throw std::runtime_error(kProcedureServerStopped);
         }
         ProcedureHandler handler;
         ProcedureOptions contract;

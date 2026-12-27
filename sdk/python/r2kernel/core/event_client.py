@@ -104,9 +104,13 @@ class EventClient(_EventRegistrationMixin):
         # Subscribe state
         self._subscribe_slots: dict[tuple[str, str], tuple[int, int, int, Callable[[bytes, int], None], str | None]] = {}
         self._subscribe_topic_generations: dict[tuple[str, str], int] = {}
+        # The last Event of each slot. The slots are read again after a new lock
+        # and while Control empties them; an Event is still handled once.
+        self._subscribe_seen: dict[tuple[str, str], dict[int, tuple[int, int, int]]] = {}
         self._rust_last_event_ts: dict[tuple[str, str], int] = {}
         self._topic_handlers: dict[str, Callable[[bytes, int], None]] = {}
         self._lifecycle_transition_handler: Callable[[dict[str, Any]], None] | None = None
+        self._platform_release_handler: Callable[[dict[str, Any]], None] | None = None
         self._max_subscribe_payload_size = 1024
         self._subscription_threads: dict[tuple[str, str], threading.Thread] = {}
         from .resource import managed_peer_authentication_required
@@ -159,6 +163,9 @@ class EventClient(_EventRegistrationMixin):
 
     def set_lifecycle_transition_handler(self, handler: Callable[[dict[str, Any]], None] | None) -> None:
         self._lifecycle_transition_handler = handler
+
+    def set_platform_release_handler(self, handler: Callable[[dict[str, Any]], None] | None) -> None:
+        self._platform_release_handler = handler
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -447,53 +454,28 @@ class EventClient(_EventRegistrationMixin):
                 )
             return
         key = (str(topic), str(publisher))
-        if key in self._subscribe_slots:
-            # Update slot/lock for restarted publishers and reset generation.
-            prev_slot, prev_depth, prev_entry_slots, _prev_handler, prev_lock = self._subscribe_slots[key]
-            self._subscribe_slots[key] = (
-                int(slot),
-                max(1, int(queue_depth)),
-                max(1, int(entry_slot_count)),
-                handler,
-                lock_name,
-            )
-            if (
-                int(prev_slot) != int(slot)
-                or prev_lock != lock_name
-                or int(prev_depth) != max(1, int(queue_depth))
-                or int(prev_entry_slots) != max(1, int(entry_slot_count))
-            ):
-                self._subscribe_topic_generations[key] = self._initial_generation(
-                    slot, queue_depth, entry_slot_count, replay_existing,
-                )
-            return
-        self._subscribe_slots[key] = (
-            int(slot),
-            max(1, int(queue_depth)),
-            max(1, int(entry_slot_count)),
-            handler,
-            lock_name,
-        )
-        self._subscribe_topic_generations[key] = self._initial_generation(
-            slot, queue_depth, entry_slot_count, replay_existing,
-        )
-        th = threading.Thread(target=self._event_subscription_worker, args=(key,), daemon=True)
-        self._subscription_threads[key] = th
-        th.start()
+        offer = (int(slot), max(1, int(queue_depth)), max(1, int(entry_slot_count)), handler, lock_name)
+        previous = self._subscribe_slots.get(key)
+        # On the same slots only the lock is new, after a restart of Control or
+        # of the publisher. The worker then continues where it is.
+        if previous is None or tuple(previous[:3]) != offer[:3]:
+            self._subscribe_seen[key] = {} if replay_existing else self._events_in_slots(*offer[:3])
+            self._subscribe_topic_generations[key] = max(
+                (generation for generation, _, _ in self._subscribe_seen[key].values()), default=-1)
+        self._subscribe_slots[key] = offer
+        if previous is None:
+            th = threading.Thread(target=self._event_subscription_worker, args=(key,), daemon=True)
+            self._subscription_threads[key] = th
+            th.start()
 
-    def _initial_generation(self, slot: int, queue_depth: int, entry_slot_count: int, replay_existing: bool) -> int:
-        """The receive cursor of a new subscription: -1 replays the bounded buffer, else the latest Event."""
-        if replay_existing or self._buffer_pool is None:
-            return -1
-        latest = -1
-        depth = max(1, int(queue_depth))
-        for depth_index in range(depth):
-            snapshot = self._buffer_pool.snapshot(
-                int(slot) + depth_index * max(1, int(entry_slot_count)), include_payload=False,
-            )
+    def _events_in_slots(self, slot: int, queue_depth: int, entry_slot_count: int) -> dict[int, tuple[int, int, int]]:
+        """The Events that a late subscriber skips: slot to generation, timestamp and publication time."""
+        events = {}
+        for candidate_slot in range(slot, slot + queue_depth * entry_slot_count, entry_slot_count):
+            snapshot = self._buffer_pool.snapshot(candidate_slot, include_payload=False)
             if snapshot.seq == SEQ_READY and snapshot.timestamp > 0:
-                latest = max(latest, snapshot.generation)
-        return latest
+                events[candidate_slot] = (snapshot.generation, snapshot.timestamp, snapshot.published_timestamp)
+        return events
 
     def _ensure_rust_recv_thread(self):
         # Never restart the receiver once stop() began. stop() sets the flag before it reads
@@ -544,7 +526,10 @@ class EventClient(_EventRegistrationMixin):
         subscriber: str,
         lock: LockHandle,
     ):
-        if subscriber not in {"stamped_stream_runtime", "__ws_event_bridge__"} or self._buffer_pool is None:
+        if subscriber not in {"stamped_stream_runtime", "__ws_event_bridge__"}:
+            self._wake_new_subscriber(topic, lock)
+            return
+        if self._buffer_pool is None:
             return
         slot = self._publish_slots.get(str(topic))
         if slot is None:
@@ -695,8 +680,9 @@ class EventClient(_EventRegistrationMixin):
             publisher = bytes(pub_buf[: pub_len.value]).decode("utf-8", errors="ignore")
             payload = bytes(payload_buf[: payload_len.value])
             key = (str(topic), str(publisher))
-            last_ts = self._rust_last_event_ts.get(key)
-            if last_ts is not None and int(ts.value) == int(last_ts):
+            # Its latest Event was already handled at the subscription. The Core delivers each Event once,
+            # and an App may publish several Events with the same timestamp.
+            if publisher == "stamped_stream_runtime" and self._rust_last_event_ts.get(key) == int(ts.value):
                 continue
             self._logger.debug(
                 LOG_ID_SHM,
@@ -744,30 +730,42 @@ class EventClient(_EventRegistrationMixin):
             return
         slot_index, queue_depth, entry_slot_count, handler, lock_name = info
         lock = self._open_lock(lock_name) if lock_name else None
+        seen = self._subscribe_seen.setdefault(key, {})
+        # The publisher can get a new lock some seconds later. Until its first
+        # wake-up, the slots are read every 20 ms, before Control empties them. This ends
+        # before Control can give the slots of a publisher that left to another topic (2 s).
+        read_until = None
         while not self._notify_stop.is_set():
             current = self._subscribe_slots.get(key)
             if not current:
                 return
-            current_slot, cur_queue_depth, cur_entry_slot_count, cur_handler, cur_lock_name = current
-            if (
-                int(current_slot) != int(slot_index)
-                or int(cur_queue_depth) != int(queue_depth)
-                or int(cur_entry_slot_count) != int(entry_slot_count)
-                or cur_lock_name != lock_name
-            ):
-                slot_index = int(current_slot)
-                queue_depth = max(1, int(cur_queue_depth))
-                entry_slot_count = max(1, int(cur_entry_slot_count))
-                lock_name = cur_lock_name
+            if current is not info:
+                # Control offered the slots again. After its restart, the lock is
+                # another one, even with the same name.
+                same_slots = tuple(current[:3]) == tuple(info[:3])
+                info = current
+                slot_index, queue_depth, entry_slot_count, handler, lock_name = info
                 if lock is not None:
                     try:
                         self._lock_backend.close(lock)
                     except Exception:
                         pass
                 lock = self._open_lock(lock_name) if lock_name else None
+                if same_slots:
+                    self._subscribe_topic_generations[key] = -1
+                    read_until = time.monotonic() + 1.5
+                else:
+                    seen = self._subscribe_seen[key]
+                    read_until = None
+            if lock is None and lock_name:
+                # The lock is gone, so the publisher left. Control offers the next one.
+                self._notify_stop.wait(0.5)
+                continue
             if lock is not None:
-                acquired = self._lock_backend.wait(lock, timeout_s=0.5)
-                if not acquired:
+                if self._lock_backend.wait(lock, timeout_s=0.5 if read_until is None else 0.02):
+                    read_until = None
+                elif read_until is None or time.monotonic() >= read_until:
+                    read_until = None
                     continue
             current_generation = self._subscribe_topic_generations.setdefault(key, -1)
             latest_generation = -1
@@ -794,6 +792,11 @@ class EventClient(_EventRegistrationMixin):
                 timestamp = snapshot.timestamp
                 value = snapshot.payload
                 published_at = snapshot.published_timestamp
+                event = (generation, timestamp, published_at)
+                if seen.get(candidate_slot) == event:
+                    self._subscribe_topic_generations[key] = generation
+                    continue
+                seen[candidate_slot] = event
                 # Reinitialization can replace a prepared handler while keeping
                 # the same broker slot/lock. Match the Rust receive path's current
                 # topic lookup rather than retaining the previous codec attempt.
@@ -809,15 +812,18 @@ class EventClient(_EventRegistrationMixin):
                 self._subscribe_topic_generations[key] = generation
 
     def _process_notify_message(self, msg: dict[str, Any]) -> None:
-        if msg.get(KW.COMMAND) == KW.LIFECYCLE_TRANSITION:
-            handler = self._lifecycle_transition_handler
+        if msg.get(KW.COMMAND) in (KW.LIFECYCLE_TRANSITION, KW.PLATFORM_RELEASE):
+            if msg[KW.COMMAND] == KW.LIFECYCLE_TRANSITION:
+                label, handler = "Lifecycle transition", self._lifecycle_transition_handler
+            else:
+                label, handler = "Platform release", self._platform_release_handler
             if handler is None:
-                self._logger.warning(LOG_ID_SHM, "Lifecycle transition requested but no handler is installed")
+                self._logger.warning(LOG_ID_SHM, f"{label} requested but no handler is installed")
                 return
             try:
                 handler(msg)
             except Exception as exc:
-                self._logger.error(LOG_ID_SHM, f"Lifecycle transition handler failed: {exc}")
+                self._logger.error(LOG_ID_SHM, f"{label} handler failed: {exc}")
             return
         if msg.get(KW.COMMAND) == KW.NOTIFY_PUBLISHER:
             topic = msg.get(KW.TOPIC_NAME)

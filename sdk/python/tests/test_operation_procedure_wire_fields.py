@@ -10,6 +10,7 @@ import json
 import threading
 import unittest
 
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.request_context import RequestContext
 from r2kernel.core.subsystem_runtime import OperationRecord, SubsystemRuntime
 
@@ -24,6 +25,7 @@ def _runtime() -> SubsystemRuntime:
     runtime._operation_contracts = {}
     runtime._procedure_contracts = {}
     runtime._operation_server_enabled = True
+    runtime._handler_admission = HandlerAdmission()
     runtime._extract_request_context = lambda **kwargs: (
         kwargs["payload"],
         RequestContext(kind=kwargs["kind"], name=kwargs["name"], topic=kwargs["topic"],
@@ -65,6 +67,16 @@ class ProcedureWireFieldTest(unittest.TestCase):
         self.assertEqual(response["error_message"], "missing procedure name")
         self.assertFalse(response["ok"])
         self.assertEqual(self.calls, [])
+
+    def test_bytes_in_a_result_are_hex_text_and_not_a_failure(self) -> None:
+        # api.end_effector.gripper.v1 answers with Result, whose detail is bytes.
+        result = {"ok": True, "detail": b"\x01\xab", "parts": [bytearray(b"r2"), memoryview(b"")]}
+        self.runtime._procedure_handlers = {"close": lambda params: result}
+        response = _decoded(self.runtime._handle_procedure_request(_request(
+            {"procedure": "close", "request_id": "r3", "params": {}},
+        )))
+        self.assertEqual(response, {"request_id": "r3", "ok": True,
+                                    "result": {"ok": True, "detail": "01ab", "parts": ["7232", ""]}})
 
     def test_client_request_carries_procedure_and_no_method(self) -> None:
         sent: list[dict] = []
@@ -123,6 +135,20 @@ class OperationWireFieldTest(unittest.TestCase):
         self.assertEqual(self.runtime.start_operation(target="provider", operation="move", params={}, timeout_ms=100), "op-2")
         self.assertEqual(sent[0]["operation"], "move")
         self.assertNotIn("action", sent[0])
+
+    def test_bytes_in_a_result_are_hex_text_in_the_query_and_the_event(self) -> None:
+        self.runtime._operation_records["op-4"] = OperationRecord(
+            operation_id="op-4", operation="move", params={}, created_ts=1, updated_ts=1,
+            state="succeeded", result={"detail": b"\x01\xab"},
+        )
+        query = _decoded(self.runtime._handle_operation_query_request(_request({"operation_id": "op-4", "request_id": "q2"})))
+        self.assertTrue(query["ok"])
+        self.assertEqual(query["result"], {"detail": "01ab"})
+        wire = self.runtime._encode_operation_event_wire(
+            kind="result", operation_id="op-4", operation="move", target="provider",
+            payload={"detail": b"\x01\xab"}, payload_type=None, ts=5,
+        )
+        self.assertEqual(self.runtime._decode_operation_event_wire(wire)["payload"], {"detail": "01ab"})
 
     def test_query_response_and_event_name_the_operation_in_operation(self) -> None:
         self.runtime._operation_records["op-3"] = OperationRecord(

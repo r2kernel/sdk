@@ -18,10 +18,13 @@ namespace r2kernel::wrapper::detail {
 
 class SubsystemConfig {
 public:
-    explicit SubsystemConfig(std::filesystem::path file);
+    // packaged (may be empty) is read as long as file does not exist, and
+    // never written.
+    explicit SubsystemConfig(std::filesystem::path file, std::filesystem::path packaged = {});
 
-    // Reads the file (an empty or false-y document is {}); a missing file is
-    // created from the empty default. Returns the document as JSON text.
+    // Reads the file (an empty or false-y document is {}); without file and
+    // packaged, file is created from the empty default. Returns the document
+    // as JSON text.
     std::string load();
     void save() const;
     std::string data_json() const;
@@ -39,13 +42,23 @@ private:
     void save_unlocked() const;
 
     std::filesystem::path file_;
+    std::filesystem::path packaged_;
     mutable std::mutex mutex_;
     r2kernel::sdk_detail::JsonValue data_ = r2kernel::sdk_detail::JsonValue::empty_object();
 };
 
+// The user data folder of a Subsystem that names none, and the configuration
+// its package brings (empty outside a package). As Python default_user_data.
+struct DefaultUserData {
+    std::filesystem::path folder;
+    std::filesystem::path packaged_config;
+};
+DefaultUserData default_user_data();
+
 // The configuration of a Subsystem whose user data lives at user_data_path:
 // <absolute user_data_path>/config, loaded (and created when missing) now.
-std::shared_ptr<SubsystemConfig> load_subsystem_config(const std::filesystem::path& user_data_path);
+std::shared_ptr<SubsystemConfig> load_subsystem_config(const std::filesystem::path& user_data_path,
+                                                       const std::filesystem::path& packaged_config);
 
 // YAML 1.1 (PyYAML SafeLoader) reading and block-style writing of a JSON
 // document; exposed for the configuration tests.

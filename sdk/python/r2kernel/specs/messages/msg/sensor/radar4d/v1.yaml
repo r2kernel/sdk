@@ -1,0 +1,165 @@
+version: 1
+id: msg.sensor.radar4d.v1
+kind: message_set
+description: Detection frames of one 4D radar and source Control messages.
+imports:
+  msg.control: v1
+messages:
+  Radar4dCycleRequest:
+    description: >-
+      Requests the next frame after a cursor. Omit expected_session_id only to
+      discover the source session; without a cursor the source returns its
+      newest frame.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: expected_session_id
+      type: string
+      optional: true
+      description: Source session last adopted by the client.
+    - name: after_sample_id
+      type: int64
+      optional: true
+      description: Last consumed frame in expected_session_id.
+  Radar4dCycleResponse:
+    description: >-
+      Reports the current source session on every response. A changed session
+      returns resync_required without a frame; the client adopts session_id and
+      restarts its cursor.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: session_id
+      type: string
+      description: New when the source process, the sensor clock or a simulated world restarts.
+    - name: status
+      type: string
+      description: sample_available, no_new_sample, resync_required, or device_error.
+    - name: frame
+      type: Radar4dFrame
+      optional: true
+      description: The oldest frame held after the cursor. Present only with sample_available.
+    - name: detail
+      type: string
+      optional: true
+      description: Optional provider detail for a domain status.
+  Radar4dCoverage:
+    description: >-
+      Where and how finely the device measured. Without it an empty frame could
+      not be read as "nothing detected here".
+    fields:
+    - name: range_max_m
+      type: float32
+      description: Largest range the device reports without ambiguity.
+    - name: azimuth_min_rad
+      type: float32
+    - name: azimuth_max_rad
+      type: float32
+    - name: elevation_min_rad
+      type: float32
+    - name: elevation_max_rad
+      type: float32
+    - name: radial_velocity_min_mps
+      type: float32
+      description: Lower end of the unambiguous Doppler span.
+    - name: radial_velocity_max_mps
+      type: float32
+      description: Upper end of the unambiguous Doppler span.
+    - name: range_resolution_m
+      type: float32
+      optional: true
+    - name: azimuth_resolution_rad
+      type: float32
+      optional: true
+    - name: elevation_resolution_rad
+      type: float32
+      optional: true
+    - name: radial_velocity_resolution_mps
+      type: float32
+      optional: true
+  Radar4dFrame:
+    description: >-
+      All detections of one acquisition. Every vector has one entry per
+      detection, in the same order. An omitted optional vector means that the
+      device does not report the value. Frames carry no object class, track,
+      sensor pose or simulator truth.
+    fields:
+    - name: sample_id
+      type: int64
+      description: >-
+        Positive, incremented by one per frame within the session. A frame the
+        provider knows it lost also takes an ID, so a gap is a loss.
+    - name: frame_id
+      type: string
+      description: Sensor coordinate frame, x forward along the boresight, y left, z up.
+    - name: source_time_ns
+      type: int64
+      description: Start of the acquisition on source_clock, strictly increasing within the session.
+    - name: source_clock
+      type: string
+      description: >-
+        device, simulation, or receive. receive means that the sensor gives no
+        time and the gateway stamped the arrival.
+    - name: acquisition_duration_ns
+      type: int64
+      description: Length of the acquisition. Zero when the device does not tell.
+    - name: observed_at_sync_ns
+      type: int64
+      optional: true
+      description: >-
+        Start of the acquisition in r2kernel_sync, only with a verified mapping
+        from source_clock. Never the receive time.
+    - name: coverage
+      type: Radar4dCoverage
+    - name: velocity_reference
+      type: string
+      description: >-
+        sensor, the raw Doppler relative to the moving sensor, or ground, when
+        the device already removed its own motion.
+    - name: truncated
+      type: bool
+      description: The device or the gateway reached its detection limit and dropped detections.
+    - name: degraded
+      type: bool
+      description: The device reports reduced performance, for example blockage or interference.
+    - name: range_m
+      type: vector<float32>
+    - name: azimuth_rad
+      type: vector<float32>
+      description: atan2(y, x) in -pi to pi, positive to the left.
+    - name: elevation_rad
+      type: vector<float32>
+      description: Angle above the sensor's x-y plane in -pi/2 to pi/2, positive up.
+    - name: radial_velocity_mps
+      type: vector<float32>
+      description: Positive when the point moves away from the sensor, negative when it approaches.
+    - name: time_offset_ns
+      type: vector<int32>
+      optional: true
+      description: Time of the detection after source_time_ns.
+    - name: rcs_dbsm
+      type: vector<float32>
+      optional: true
+    - name: snr_db
+      type: vector<float32>
+      optional: true
+    - name: range_std_m
+      type: vector<float32>
+      optional: true
+    - name: azimuth_std_rad
+      type: vector<float32>
+      optional: true
+    - name: elevation_std_rad
+      type: vector<float32>
+      optional: true
+    - name: radial_velocity_std_mps
+      type: vector<float32>
+      optional: true
+    - name: existence_probability
+      type: vector<float32>
+      optional: true
+      description: Probability from 0 to 1 that the detection is real, as the device reports it.
+    - name: ambiguity_flags
+      type: vector<uint8>
+      optional: true
+      description: Bit 0 radial velocity, bit 1 range, bit 2 azimuth, bit 3 elevation may be ambiguous.

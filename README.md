@@ -1,6 +1,6 @@
 # R2Kernel SDK
 
-This repository contains public R2Kernel SDK source for release `v1.0.2`.
+This repository contains public R2Kernel SDK source for release `v1.1.0`.
 
 For bug reports, feature requests, and usage questions, use the shared R2Kernel
 issue tracker linked in [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -9,6 +9,7 @@ Included source:
 
 - `sdk/python`
 - `sdk/cpp`
+- `sdk/rust`
 - `tutorials`
 - `tools/qa/fixtures`
 
@@ -44,6 +45,11 @@ cmake -S sdk/cpp -B build/r2kernel-cpp \
   -DR2KERNEL_RUST_CORE_INCLUDE_DIR="$PWD/runtime/core/include"
 cmake --build build/r2kernel-cpp
 ```
+
+## Rust
+
+The Rust SDK needs Rust 1.85 or later. It is not on crates.io. [sdk/rust/README.md](sdk/rust/README.md) shows a first
+subsystem.
 
 ## Tutorials
 

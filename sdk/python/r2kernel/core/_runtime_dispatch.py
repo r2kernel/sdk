@@ -15,6 +15,7 @@ from ._runtime_common import (
     _DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX,
     _TYPED_OPERATION_CANCEL_TOPIC,
     _TYPED_OPERATION_QUERY_TOPIC,
+    _json_payload,
 )
 from .request_context import (
     RequestContext,
@@ -89,12 +90,6 @@ class _DispatchMixin:
 
     def _dispatch_control_request_inner(self, req: dict) -> dict:
         topic = str(req.get("topic") or "")
-        if topic == "procedure.call":
-            return self._handle_procedure_request(req)
-        if topic.startswith(_DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX):
-            return self._handle_typed_procedure_request(req, procedure=topic[len(_DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX) :])
-        if topic == "procedure.call_typed":
-            return self._handle_typed_procedure_request(req)
         if topic == "operation.start":
             return self._handle_operation_start_request(req)
         if topic.startswith(_DIRECT_TYPED_OPERATION_START_TOPIC_PREFIX):
@@ -109,6 +104,33 @@ class _DispatchMixin:
             return self._handle_operation_query_typed_request(req)
         if topic == "operation.query":
             return self._handle_operation_query_request(req)
+        with self._handler_admission.handler() as admitted:
+            if not admitted:
+                return self._refuse_after_terminate(req, topic)
+            return self._run_request_handler(req, topic)
+
+    def _refuse_after_terminate(self, req: dict, topic: str) -> dict:
+        """The same answers as in the C++ and Rust SDKs."""
+        refused = {"ts": self.now_ns(), "status": 1, "payload": b""}
+        text = "procedure server is not running"
+        if topic == "procedure.call":
+            try:
+                request_id = str(self._decode_request_payload(req).get("request_id") or "")
+            except Exception:
+                request_id = ""
+            response = {"request_id": request_id, "ok": False, "error_code": "unavailable", "error_message": text}
+            refused.update(status=0, payload=_json_payload(response))
+        elif topic == "procedure.call_typed" or topic.startswith(_DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX):
+            refused.update(payload=text.encode("utf-8"))
+        return refused
+
+    def _run_request_handler(self, req: dict, topic: str) -> dict:
+        if topic == "procedure.call":
+            return self._handle_procedure_request(req)
+        if topic.startswith(_DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX):
+            return self._handle_typed_procedure_request(req, procedure=topic[len(_DIRECT_TYPED_PROCEDURE_TOPIC_PREFIX) :])
+        if topic == "procedure.call_typed":
+            return self._handle_typed_procedure_request(req)
         if self._control_server_enabled and topic in self._control_endpoint_handlers:
             return self._handle_registered_control_request(req)
         if self._control_server_enabled and topic in self._raw_control_endpoint_handlers:
@@ -254,11 +276,11 @@ class _DispatchMixin:
                 return {
                     "ts": recv_ts,
                     "status": 0,
-                    "payload": json.dumps(result).encode("utf-8"),
+                    "payload": _json_payload(result),
                 }
             if isinstance(result, (bytes, bytearray)):
                 return {"ts": recv_ts, "status": 0, "payload": bytes(result)}
-            return {"ts": recv_ts, "status": 0, "payload": json.dumps(result).encode("utf-8")}
+            return {"ts": recv_ts, "status": 0, "payload": _json_payload(result)}
         except Exception as exc:
             return {"ts": recv_ts, "status": 1, "payload": str(exc).encode("utf-8")}
 
@@ -353,7 +375,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_typed_procedure_request(self, req: dict, *, procedure: str | None = None) -> dict:
@@ -529,7 +551,7 @@ class _DispatchMixin:
                     runtime=self,
                     host_authority=_current_host_authority(self),
                 )
-            if not self._operation_server_enabled:
+            if not self._operation_server_enabled or not self._handler_admission.is_open:
                 response = {
                     "ok": False,
                     "accepted": False,
@@ -581,7 +603,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_operation_start_request(self, req: dict) -> dict:
@@ -591,7 +613,7 @@ class _DispatchMixin:
             message = self._decode_request_payload(req)
             request_id = str(message.get("request_id") or "")
             operation_name = str(message.get("operation") or "").strip()
-            if not self._operation_server_enabled:
+            if not self._operation_server_enabled or not self._handler_admission.is_open:
                 response = {
                     "request_id": request_id,
                     "ok": False,
@@ -656,7 +678,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_operation_cancel_request(self, req: dict) -> dict:
@@ -677,7 +699,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_operation_query_request(self, req: dict) -> dict:
@@ -698,7 +720,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_operation_cancel_typed_request(self, req: dict) -> dict:
@@ -721,7 +743,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _handle_operation_query_typed_request(self, req: dict) -> dict:
@@ -744,7 +766,7 @@ class _DispatchMixin:
         return {
             "ts": recv_ts,
             "status": 0,
-            "payload": json.dumps(response).encode("utf-8"),
+            "payload": _json_payload(response),
         }
 
     def _build_operation_cancel_response(self, *, operation_id: str, request_id: str, recv_ts: int) -> dict[str, Any]:

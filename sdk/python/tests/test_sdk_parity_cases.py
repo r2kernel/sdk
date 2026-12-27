@@ -14,13 +14,15 @@ from unittest.mock import patch
 
 import pytest
 
-from sdk_parity_support import PARITY_DIR, parity_cases, write_case_files
+from sdk_parity_support import PARITY_DIR, deployment_case, parity_cases, write_case_files
 
 if not PARITY_DIR.is_dir():
     pytest.skip(f"shared SDK parity cases are not available: {PARITY_DIR}", allow_module_level=True)
 
 from r2kernel.core.native_control import NativeControlClient  # noqa: E402
+from r2kernel.helper.logger import Logger  # noqa: E402
 from r2kernel.manifest import (  # noqa: E402
+    BindingReference,
     ManifestError,
     load_application_manifest,
     load_deployment_manifest,
@@ -39,6 +41,7 @@ SOCKET_MODE_CASES = parity_cases("ipc-socket-mode.yaml")
 HOST_AUTHORITY_CASES = parity_cases("host-authority.yaml")
 VALIDATION_CASES = parity_cases("manifest-validation.yaml") + parity_cases("deployment-validation.yaml")
 SEARCH_CASES = parity_cases("manifest-search.yaml")
+USER_DATA_CASES = parity_cases("user-data-folder.yaml")
 LOADERS = {
     "subsystem": load_subsystem_manifest,
     "robot": load_robot_platform_manifest,
@@ -122,6 +125,41 @@ class _OfflineRuntime:
         pass
 
 
+WARNING_CASES = [case for case in VALIDATION_CASES if "warnings" in case]
+
+
+@pytest.mark.parametrize("case", WARNING_CASES, ids=_ids(WARNING_CASES))
+def test_unresolved_interfaces_are_logged_once(case: dict[str, Any], tmp_path: Path) -> None:
+    deployment = write_case_files(case, tmp_path)
+    manifest = tmp_path / "probe.yaml"
+    manifest.write_text("kind: r2kernel.subsystem\nversion: 1\nsubsystem: {name: probe, role: component}\n", encoding="utf-8")
+    logged: list[str] = []
+    with (
+        patch("r2kernel.wrapper.subsystem.SubsystemRuntime", _OfflineRuntime),
+        patch.object(Logger, "warning", lambda _self, _tag, message, *_args: logged.append(message)),
+    ):
+        _SearchProbe(
+            name="probe",
+            user_data_path=str(tmp_path / "userdata"),
+            manifest_path=manifest,
+            deployment_manifest_path=deployment,
+        )
+    assert logged == case["warnings"]
+
+
+def test_an_unresolved_interface_cannot_be_bound_later(tmp_path: Path) -> None:
+    deployment = load_deployment_manifest(
+        deployment_case("deployment_unknown_provided_contract_not_connected", tmp_path)
+    )
+    localizer = deployment.subsystems["component.localizer"]
+    assert localizer.provides["map_state"].visibility == "unresolved"
+    assert localizer.declared_apis == ("api.perception.query.v1",)
+    with pytest.raises(ManifestError, match="provides.map_state uses unknown public contract"):
+        deployment.resolve(
+            "app.pick_place", "objects", target_override=BindingReference("component.localizer", "map_state")
+        )
+
+
 @pytest.mark.parametrize("case", SEARCH_CASES, ids=_ids(SEARCH_CASES))
 def test_manifest_search_order(case: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path.resolve()
@@ -159,3 +197,34 @@ def test_manifest_search_order(case: dict[str, Any], tmp_path: Path, monkeypatch
         assert deployment is not None and deployment.path == root / case["deployment_manifest"]
     else:
         assert deployment is None
+
+
+@pytest.mark.parametrize("case", USER_DATA_CASES, ids=_ids(USER_DATA_CASES))
+def test_user_data_folder(case: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    files = {"work/subsystem.yaml": "kind: r2kernel.subsystem\nversion: 1\nsubsystem: {name: probe, role: component}\n",
+             **case.get("files", {})}
+    for relative, text in files.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_text(text, encoding="utf-8")
+    monkeypatch.chdir(root / "work")
+    for variable in ("R2KERNEL_SUBSYSTEM_MANIFEST", "R2KERNEL_DEPLOYMENT_MANIFEST", "R2KERNEL_BINDINGS",
+                     "R2KERNEL_PACKAGE_RUNTIME_DIR"):
+        monkeypatch.delenv(variable, raising=False)
+    if "runtime_dir" in case:
+        monkeypatch.setenv("R2KERNEL_PACKAGE_RUNTIME_DIR", case["runtime_dir"].replace("<root>", str(root)))
+    options = {"user_data_path": case["user_data"].replace("<root>", str(root))} if "user_data" in case else {}
+    config = root / case["folder"] / "config"
+    with patch("r2kernel.wrapper.subsystem.SubsystemRuntime", _OfflineRuntime):
+        subsystem = _SearchProbe(name="probe", **options)
+        assert subsystem.config_data == case["settings"]
+        assert config.exists() == case["is_created"]
+        assert (config.parent / "log").is_dir()
+        assert subsystem.config_reload() == case["settings"]
+        subsystem.config_set(1, "saved", save=True)
+        assert _SearchProbe(name="probe", **options).config_data == {**case["settings"], "saved": 1}
+    for relative, text in files.items():
+        if root / relative != config:
+            assert (root / relative).read_text(encoding="utf-8") == text
+    assert {path.parent for path in root.rglob("config")} == {config.parent} | {
+        (root / relative).parent for relative in case.get("files", {})}

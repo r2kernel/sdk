@@ -1,0 +1,88 @@
+version: 1
+id: msg.sensor.imu.v1
+kind: message_set
+description: Samples of one inertial measurement unit and source Control messages.
+imports:
+  msg.control: v1
+  msg.core.spatial: v1
+messages:
+  ImuCycleRequest:
+    description: >-
+      Requests the samples after a cursor. Omit expected_session_id only to
+      discover the source session; without a cursor the source returns its
+      newest sample alone.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: expected_session_id
+      type: string
+      optional: true
+      description: Source session last adopted by the client.
+    - name: after_sample_id
+      type: int64
+      optional: true
+      description: Last consumed sample ID in expected_session_id.
+    - name: max_samples
+      type: uint32
+      optional: true
+      description: Most samples the client takes in one response, at least 1. The provider may return fewer.
+  ImuCycleResponse:
+    description: >-
+      Reports the current source session on every response. A changed session
+      returns resync_required without samples; the client adopts session_id and
+      restarts its cursor.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: session_id
+      type: string
+      description: New when the source process, the sensor clock or a simulated world restarts.
+    - name: status
+      type: string
+      description: sample_available, no_new_sample, resync_required, or device_error.
+    - name: samples
+      type: vector<ImuSample>
+      description: Oldest first. Empty unless status is sample_available.
+    - name: detail
+      type: string
+      optional: true
+      description: Optional provider detail for a domain status.
+  ImuSample:
+    description: >-
+      One measurement in the sensor frame. No mounting correction, pose,
+      velocity, contact or simulator truth is included.
+    fields:
+    - name: sample_id
+      type: int64
+      description: >-
+        Positive, incremented by one per sample within the session. A sample the
+        provider knows it lost also takes an ID, so a gap is a loss.
+    - name: frame_id
+      type: string
+      description: Sensor frame in which the vectors are expressed.
+    - name: source_time_ns
+      type: int64
+      description: >-
+        Measurement time on source_clock, strictly increasing within the
+        session. Use it for the interval between samples.
+    - name: source_clock
+      type: string
+      description: >-
+        device, simulation, or receive. receive means that the sensor gives no
+        time and the gateway stamped the arrival.
+    - name: observed_at_sync_ns
+      type: int64
+      optional: true
+      description: >-
+        Measurement time in r2kernel_sync, only with a verified mapping from
+        source_clock. Never the receive time.
+    - name: angular_velocity_radps
+      type: msg.core.spatial/Vector3
+    - name: linear_acceleration_mps2
+      type: msg.core.spatial/Vector3
+      optional: true
+      description: Specific force, gravity included. A level sensor at rest reads about +9.81 on its up axis.
+    - name: orientation
+      type: msg.core.spatial/Quaternion
+      optional: true
+      description: Sensor to world, unit length, only when the device reports it. Never a placeholder.

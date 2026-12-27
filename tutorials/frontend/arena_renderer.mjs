@@ -2,7 +2,7 @@
 // trash, radar scan, localization estimate, robot, gripper, and burn effects.
 // app.js owns the shared viewer state and the WebSocket client; this module only
 // reads that state, except for the burn-effect list it animates.
-import { radarDetectionWorldPoint, radarSensorPose, visibleScanRange } from './scan_visualization.mjs?v=robot-cleaner-world-19';
+import { projectRadarPose, radarDetectionWorldPoint, radarSensorPose, visibleScanRange } from './scan_visualization.mjs?v=robot-cleaner-world-24';
 
 const BURN_EFFECT_DURATION_MS = 3200;
 
@@ -228,7 +228,7 @@ export function createArenaRenderer({ state, canvas }) {
     ctx.restore();
   }
 
-  function drawScan(metrics) {
+  function drawScan(metrics, robot) {
     const scan = state.world?.scan;
     const scanRange = visibleScanRange(scan);
     if (scanRange <= 0) {
@@ -236,11 +236,13 @@ export function createArenaRenderer({ state, canvas }) {
     }
     const detections = scan?.beam_detections || scan?.detections || [];
     const trackedDetections = (scan?.detections || []).filter((item) => !item.fresh);
-    const sensorPose = radarSensorPose(scan);
-    const r = toCanvas(sensorPose, metrics);
+    // Only the mount moves between updates. Hits stay at their measured world points.
+    const sampledPose = radarSensorPose(scan);
+    const projectedPose = projectRadarPose(sampledPose, state.world.robot, robot);
+    const r = toCanvas(projectedPose, metrics);
     const fovDeg = clampValue(Number(scan?.fov_deg ?? 360), 1, 360);
     const bearingCenter = Number(scan?.bearing_center_deg ?? 0) * Math.PI / 180;
-    const centerAngle = sensorPose.heading + bearingCenter;
+    const centerAngle = projectedPose.heading + bearingCenter;
     const halfBeam = (fovDeg * Math.PI / 180) / 2;
     const radius = r.size * scanRange;
     ctx.strokeStyle = 'rgba(37, 198, 218, 0.22)';
@@ -257,7 +259,7 @@ export function createArenaRenderer({ state, canvas }) {
     }
     ctx.stroke();
     for (const detection of detections) {
-      const p = toCanvas(radarDetectionWorldPoint(detection, sensorPose), metrics);
+      const p = toCanvas(radarDetectionWorldPoint(detection, sampledPose), metrics);
       ctx.strokeStyle = '#25c6da';
       ctx.setLineDash([6, 6]);
       ctx.beginPath();
@@ -267,7 +269,7 @@ export function createArenaRenderer({ state, canvas }) {
       ctx.setLineDash([]);
     }
     for (const detection of trackedDetections) {
-      const p = toCanvas(radarDetectionWorldPoint(detection, sensorPose), metrics);
+      const p = toCanvas(radarDetectionWorldPoint(detection, sampledPose), metrics);
       ctx.strokeStyle = 'rgba(243, 182, 75, 0.72)';
       ctx.setLineDash([4, 7]);
       ctx.beginPath();
@@ -499,7 +501,7 @@ export function createArenaRenderer({ state, canvas }) {
     drawGrid(metrics);
     const robot = projectedRobot();
     if (robot) {
-      drawScan(metrics);
+      drawScan(metrics, robot);
     }
     drawTrash(metrics);
     drawLocalizationEstimate(metrics, robot);

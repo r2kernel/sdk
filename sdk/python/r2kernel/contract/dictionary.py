@@ -29,7 +29,8 @@ from r2kernel.spec_paths import (
 from .loader import ContractSpecError
 
 R2KERNEL_PREFIX_ENV = "R2KERNEL_PREFIX"
-SPEC_DOCUMENT_TREES = ("messages", "apis", "components")
+_BASE_TREES = ("messages", "apis", "components")
+SPEC_DOCUMENT_TREES = (*_BASE_TREES, "actions")
 _MAX_SPEC_TREE_DEPTH = 16
 
 
@@ -237,7 +238,7 @@ def _document_identity_problem(root: Path, relative: Path) -> str | None:
     the one its ``id`` names; the guard applies both conditions so a validated
     package does not fail at codec setup.
     """
-    if relative.parts[0] not in ("messages", "apis"):
+    if relative.parts[0] not in ("messages", "apis", "actions"):
         return None
     shown = relative.as_posix()
     expected = ".".join((*relative.parts[1:-1], relative.stem))
@@ -279,4 +280,4 @@ def _reason(exc: BaseException) -> str:
 
 
 def _is_dictionary_root(path: Path) -> bool:
-    return (path / "defaults.yaml").is_file() and all((path / tree).is_dir() for tree in SPEC_DOCUMENT_TREES)
+    return (path / "defaults.yaml").is_file() and all((path / tree).is_dir() for tree in _BASE_TREES)

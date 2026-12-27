@@ -1,14 +1,16 @@
-# Deployment manifest validation cases shared by the Python and C++ SDKs
+# Deployment manifest validation cases shared by the Python, C++ and Rust SDKs
 # (manifest-validation.yaml holds the single-manifest cases).
 # Read by sdk/python/tests/test_sdk_parity_cases.py (also
-# test_manifests_deployment.py for model checks) and
-# sdk/cpp/tests/sdk_parity_cases_test.cpp.
+# test_manifests_deployment.py for model checks),
+# sdk/cpp/tests/sdk_parity_cases_test.cpp and
+# sdk/rust/src/manifest/parity_tests.rs, which also states the number of cases.
 #
 # Each case writes `files` (relative path -> text) into an empty directory and
 # loads `path` with the loader named by `load` (subsystem, robot, application
 # or deployment: Python r2kernel.manifest.load_*_manifest, C++
 # r2kernel::wrapper::load_*_manifest). `expect: accept` must load; `expect:
-# reject` must raise ManifestError whose message contains `error`.
+# reject` must raise ManifestError whose message contains `error`. A subsystem
+# that starts with an accepted deployment logs exactly its `warnings`.
 
 shared:
   gateway_servo: &gateway_servo |
@@ -39,6 +41,14 @@ shared:
     slots:
       perception_component: {role: component, contract: api.perception.query.v1}
       digital_gateway: {role: gateway, contract: api.io.digital.timed_output.v1}
+  # A manifest copied without its package: nothing here can read its vendor contract.
+  copied_localizer: &copied_localizer |
+    kind: r2kernel.subsystem
+    version: 1
+    subsystem: {name: component.localizer, role: component}
+    provides:
+      objects: {contract: api.perception.query.v1}
+      map_state: {contract: api.acme.map_state.v1}
   pick_place_app: &pick_place_app |
     kind: r2kernel.subsystem
     version: 1
@@ -897,3 +907,268 @@ cases:
         kind: r2kernel.deployment
         version: 1
         robot: ./missing.robot.yaml
+  # An unknown public contract fails the load only where something is connected to it.
+  - name: deployment_unknown_provided_contract_not_connected
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: accept
+    warnings:
+      - "Deployment subsystem component.localizer: provides.map_state uses contract 'api.acme.map_state.v1', which this process does not know; nothing is bound to it, so it is ignored"
+    files:
+      localizer.subsystem.yaml: *copied_localizer
+      app.subsystem.yaml: *pick_place_app
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          component.localizer: ./localizer.subsystem.yaml
+          app.pick_place: ./app.subsystem.yaml
+        bindings:
+          app.pick_place.objects: component.localizer.objects
+  - name: deployment_unknown_provided_contract_of_unconnected_gateway
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: accept
+    warnings:
+      - "Deployment subsystem gateway.vendor: provides.vendor_io uses contract 'api.acme.io.v1', which this process does not know; nothing is bound to it, so it is ignored"
+    files:
+      gateway.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: gateway.vendor, role: gateway}
+        provides:
+          servo: {contract: api.actuator.servo.v1}
+          vendor_io: {contract: api.acme.io.v1}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          gateway.vendor: ./gateway.subsystem.yaml
+  - name: deployment_unknown_optional_requirement_not_bound
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: accept
+    warnings:
+      - "Deployment subsystem app.viewer: requires.map_state uses contract 'api.acme.map_state.v1', which this process does not know; nothing is bound to it, so it is ignored"
+    files:
+      app.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: app.viewer, role: app}
+        requires:
+          map_state: {contract: api.acme.map_state.v1, required: false}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          app.viewer: ./app.subsystem.yaml
+  - name: deployment_unknown_provided_contract_connected
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "provides.map_state uses unknown public contract 'api.acme.map_state.v1'; public subsystem interfaces must reference a R2Kernel spec contract"
+    files:
+      localizer.subsystem.yaml: *copied_localizer
+      viewer.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: component.viewer, role: component}
+        requires:
+          objects: {contract: api.perception.query.v1}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          component.localizer: ./localizer.subsystem.yaml
+          component.viewer: ./viewer.subsystem.yaml
+        bindings:
+          component.viewer.objects: component.localizer.map_state
+  - name: deployment_unknown_optional_requirement_bound
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "requires.map_state uses unknown public contract 'api.acme.map_state.v1'"
+    files:
+      localizer.subsystem.yaml: *copied_localizer
+      app.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: app.viewer, role: app}
+        requires:
+          map_state: {contract: api.acme.map_state.v1, required: false}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          component.localizer: ./localizer.subsystem.yaml
+          app.viewer: ./app.subsystem.yaml
+        bindings:
+          app.viewer.map_state: component.localizer.map_state
+  - name: deployment_unknown_required_requirement
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "requires.map_state uses unknown public contract 'api.acme.map_state.v1'"
+    files:
+      app.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: app.viewer, role: app}
+        requires:
+          map_state: {contract: api.acme.map_state.v1}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          app.viewer: ./app.subsystem.yaml
+  - name: deployment_unknown_contract_reached_through_export
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "provides.objects uses unknown public contract 'component.acme.perception.v1'"
+    files:
+      camera.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: component.camera, role: component}
+        provides:
+          objects: {contract: component.acme.perception.v1}
+      robot.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: compound.robot, role: compound}
+        requires:
+          perception: {contract: component.perception.v1}
+        exports:
+          objects: {contract: api.perception.query.v1, from: {requirement: perception}}
+      app.subsystem.yaml: *pick_place_app
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          component.camera: ./camera.subsystem.yaml
+          compound.robot: ./robot.subsystem.yaml
+          app.pick_place: ./app.subsystem.yaml
+        bindings:
+          compound.robot.perception: component.camera.objects
+          app.pick_place.objects: compound.robot.objects
+  - name: deployment_export_of_unknown_optional_requirement
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "requires.perception uses unknown public contract 'component.acme.perception.v1'"
+    files:
+      robot.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: compound.robot, role: compound}
+        requires:
+          perception: {contract: component.acme.perception.v1, required: false}
+        exports:
+          objects: {contract: api.perception.query.v1, from: {requirement: perception}}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          compound.robot: ./robot.subsystem.yaml
+  - name: deployment_unknown_contract_fills_robot_slot
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "provides.gripper uses unknown public contract 'component.acme.gripper.v1'"
+    files:
+      r2kernel.robot.yaml: |
+        kind: r2kernel.robot
+        version: 1
+        robot: {name: arm}
+        slots:
+          tool: {role: component}
+      gripper.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: component.gripper, role: component}
+        provides:
+          gripper: {contract: component.acme.gripper.v1}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        robot: ./r2kernel.robot.yaml
+        instances:
+          component.gripper:
+            manifest: ./gripper.subsystem.yaml
+            slots: {tool: gripper}
+  - name: deployment_unknown_contract_without_dictionary_prefix
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "provides.state uses unknown public contract 'tutorial.localizer.state.v1'"
+    files:
+      localizer.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 1
+        subsystem: {name: component.localizer, role: component}
+        provides:
+          state: {contract: tutorial.localizer.state.v1}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 1
+        subsystems:
+          component.localizer: ./localizer.subsystem.yaml
+  # Manifests are YAML 1.1: `no`, `off` and `on` are booleans, 01 and 0x1 are the number 1.
+  - name: deployment_unbound_requirement_with_required_no
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: accept
+    files:
+      client.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 01
+        subsystem: {name: client, role: component}
+        requires:
+          objects: {contract: api.perception.query.v1, required: no}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 0x1
+        subsystems:
+          client: ./client.subsystem.yaml
+  - name: deployment_unbound_requirement_with_required_off
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: accept
+    files:
+      client.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 01
+        subsystem: {name: client, role: component}
+        requires:
+          objects: {contract: api.perception.query.v1, required: off}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 0x1
+        subsystems:
+          client: ./client.subsystem.yaml
+  - name: deployment_unbound_requirement_with_required_on
+    load: deployment
+    path: r2kernel.deployment.yaml
+    expect: reject
+    error: "Required binding is missing: client.objects"
+    files:
+      client.subsystem.yaml: |
+        kind: r2kernel.subsystem
+        version: 01
+        subsystem: {name: client, role: component}
+        requires:
+          objects: {contract: api.perception.query.v1, required: on}
+      r2kernel.deployment.yaml: |
+        kind: r2kernel.deployment
+        version: 0x1
+        subsystems:
+          client: ./client.subsystem.yaml
+  # A subsystem's own manifest stays strict.
+  - name: subsystem_unknown_contract_in_own_manifest
+    load: subsystem
+    path: subsystem.yaml
+    expect: reject
+    error: "provides.map_state uses unknown public contract 'api.acme.map_state.v1'; public subsystem interfaces must reference a R2Kernel spec contract"
+    files:
+      subsystem.yaml: *copied_localizer

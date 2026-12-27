@@ -1,0 +1,15 @@
+kind: r2kernel.subsystem
+version: 1
+subsystem:
+  name: app.production
+  role: app
+requires:
+  platform:
+    contract: api.platform.v1
+    actions:
+      required:
+        - action.material.transfer.v1
+        - action.cell.workpiece_presence.v1
+      optional:
+        - action.cell.mode.v1
+        - action.mobility.drive_reference.v1

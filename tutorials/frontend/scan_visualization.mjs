@@ -14,6 +14,20 @@ export function radarSensorPose(scan) {
   return { x: pose.x, y: pose.y, heading: pose.heading };
 }
 
+export function projectRadarPose(sensor, robot, projectedRobot) {
+  // Apply the same motion as the body to the sensor's world-frame mount offset.
+  const turn = projectedRobot.heading - (robot.heading ?? 0);
+  const dx = sensor.x - robot.x;
+  const dy = sensor.y - robot.y;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  return {
+    x: projectedRobot.x + cos * dx - sin * dy,
+    y: projectedRobot.y + sin * dx + cos * dy,
+    heading: sensor.heading + turn,
+  };
+}
+
 export function radarDetectionWorldPoint(detection, sensorPose) {
   if (!Number.isFinite(detection?.bearing_deg) || !Number.isFinite(detection?.distance) || detection.distance < 0) {
     throw new Error('radar detection requires a finite bearing and nonnegative distance');

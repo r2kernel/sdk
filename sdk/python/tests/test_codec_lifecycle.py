@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from r2kernel.core import _keywords as KW
 
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.codec_lifecycle import CodecLifecycle, CodecLifecycleBusyError
 from r2kernel.core.subsystem_runtime import EventTransportManager, SubsystemRuntime
 from r2kernel.datatype.common import DeviceState
@@ -81,11 +82,13 @@ class Subscriber(Subsystem):
         runtime._procedure_handler_context = threading.local()
         runtime._owner = self
         runtime._subsystem_name = self._name
+        runtime._registration_lock = threading.Lock()
         runtime._timestamp_getter = lambda: 1000
         runtime._logger = self._logger
         runtime._client = self.peer
         runtime._rust_message_codec = None
         runtime._control_dispatch_running = False
+        runtime._handler_admission = HandlerAdmission()
         runtime._control_target_cache = {}
         runtime._control_contracts = {}
         runtime._procedure_contracts = {}
@@ -759,6 +762,7 @@ class CodecLifecycleTests(unittest.TestCase):
 
     def test_identity_ack_requires_explicit_ok_result(self):
         runtime = object.__new__(SubsystemRuntime)
+        runtime._registration_lock = threading.Lock()
         runtime._procedure_handler_context = threading.local()
         runtime._raw_control_endpoint_handlers = {}
         runtime._codec_lifecycle = CodecLifecycle(runtime)
@@ -797,6 +801,20 @@ class CodecLifecycleTests(unittest.TestCase):
         self.assertTrue(ready['codec_context_available'])
         self.assertEqual(ready['codec_metadata'], lifecycle.metadata())
 
+    def test_status_carries_the_reservations_of_an_open_platform_executor(self):
+        owner = Subscriber()
+        owner.initialize()
+        status = lambda: owner._runtime._heartbeat_status_payload(lambda: 'Ready')[KW.PARAMETER]
+        self.assertNotIn(KW.SUBSYSTEM_PLATFORM_RESERVATIONS, status())
+        reservations = {'items': [], 'last_release': None}
+        executor = SimpleNamespace(reservations=lambda: reservations, request_release=object())
+        owner._runtime._client.set_platform_release_handler = lambda handler: owner.peer.calls.append(handler)
+        owner._attach_platform_executor(executor)
+        self.assertIs(owner.peer.calls[-1], executor.request_release)
+        self.assertEqual(status()[KW.SUBSYSTEM_PLATFORM_RESERVATIONS], reservations)
+        reservations = None  # The executor is closed.
+        self.assertNotIn(KW.SUBSYSTEM_PLATFORM_RESERVATIONS, status())
+
     def test_first_failure_has_no_ack_identity(self):
         owner = Subscriber()
         owner.reject_status = True
@@ -805,6 +823,30 @@ class CodecLifecycleTests(unittest.TestCase):
         self.assertEqual(payload['codec_metadata'], {})
         self.assertEqual(payload['contract_codecs'], {})
         self.assertFalse(payload['codec_context_available'])
+
+    def test_status_cannot_overwrite_an_in_flight_event_identity(self):
+        owner = Subscriber()
+        owner.initialize()
+        runtime = owner._runtime
+        owner.peer.down_reported = False
+        runtime._registration_keeper = SimpleNamespace(registration_lost=False, registration_refused=False)
+        lifecycle = runtime._codec_lifecycle
+        lifecycle._initializing = True
+        lifecycle.acknowledge_identity({}, {})
+        published = []
+
+        def exchange(payload, **kwargs):
+            published.append(payload[KW.PARAMETER]['codec_metadata'])
+            if len(published) == 1:
+                # Control has the new identity but the acknowledgment is still in flight.
+                runtime.send_lifecycle_status()
+            return {'ok': True, 'res': 'ok'}
+
+        with patch('r2kernel.core.subsystem_runtime.exchange_control_request', side_effect=exchange):
+            SubsystemRuntime.advertise_codec_identity(runtime)
+            self.assertEqual(published, [lifecycle.metadata()])
+            runtime.send_lifecycle_status()
+            self.assertEqual(published[-1], lifecycle.metadata())
 
     def test_only_exact_acknowledged_candidate_can_replace_diagnostics(self):
         owner = Subscriber()

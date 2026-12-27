@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 import os
 import queue
 import threading
@@ -21,6 +22,7 @@ from ._control_registration import (
     HEARTBEAT_PERIOD_S, ControlRegistrationKeeper, PermanentRegistrationRefusal, status_refusal,
 )
 from ._event_registration import EventPoolReplacedError
+from ._handler_admission import HandlerAdmission
 from .event_transport_manager import EventTransportManager
 from .request_context import OperationRecord
 from ._runtime_control import _ControlTransportMixin
@@ -33,6 +35,8 @@ from ._runtime_timing_support import _TimingSupportMixin
 
 
 LOG_ID_HEARTBEAT = "Heartbeat"
+# A managed program has 3 s from SIGTERM to its end, and on_terminate needs most of that.
+HANDLER_FINISH_TIMEOUT_S = 1.0
 
 
 class _LaunchBindingsInterfaceError(TypeError):
@@ -48,6 +52,8 @@ class SubsystemRuntime(
     _OperationExecutionMixin,
     _TimingSupportMixin,
 ):
+    _platform_executor: Any = None
+
     def __init__(
         self,
         *,
@@ -73,6 +79,7 @@ class SubsystemRuntime(
         self._heartbeat_state_getter: Callable[[], str] | None = None
         self._registration_keeper = ControlRegistrationKeeper(logger=logger)
         self._registration_lock = threading.Lock()
+        self._lifecycle_status_due = False
         lifecycle_handler = getattr(owner, "_handle_lifecycle_transition_request", None)
         if callable(lifecycle_handler):
             self._client.set_lifecycle_transition_handler(lifecycle_handler)
@@ -82,6 +89,7 @@ class SubsystemRuntime(
         self._raw_control_endpoint_handlers: dict[str, Callable[..., dict]] = {}
         self._control_contracts: dict[str, dict[str, str | None]] = {}
         self._control_dispatch_running = False
+        self._handler_admission = HandlerAdmission()
         self._procedure_handlers: dict[str, Callable[[Any], Any]] = {}
         self._typed_procedure_handlers: dict[str, Callable[[Any], Any]] = {}
         self._procedure_contracts: dict[str, dict[str, str | None]] = {}
@@ -116,6 +124,25 @@ class SubsystemRuntime(
 
     def now_ns(self) -> int:
         return self._timestamp_getter()
+
+    def attach_platform_executor(self, executor: Any) -> None:
+        """Report the executor's reservations to Control and pass on the releases Control authorizes."""
+        self._platform_executor = executor
+        self._client.set_platform_release_handler(executor.request_release)
+
+    def admit_handlers(self) -> None:
+        """Let requests run their handlers again, for a start after terminate()."""
+        self._handler_admission.open()
+
+    def refuse_handlers(self) -> None:
+        """Answer every further request without its handler. A queued Operation ends as canceled."""
+        self._handler_admission.close()
+
+    def wait_for_handlers(self) -> None:
+        """Give the Control and Procedure handlers that still run a moment to finish."""
+        if not self._handler_admission.wait_idle(HANDLER_FINISH_TIMEOUT_S):
+            self._logger.warning("Control", f"A request handler still runs {HANDLER_FINISH_TIMEOUT_S:g} s after "
+                                            "terminate() has begun; on_terminate is called now")
 
     def codec_initialization(self, *, on_accepted=None):
         return self._codec_lifecycle.initialization(on_accepted=on_accepted)
@@ -229,6 +256,10 @@ class SubsystemRuntime(
         }
         status_payload.update(self._codec_lifecycle.status_identity(candidate=candidate_codec_identity,
                                                                   lifecycle_state=lifecycle_state))
+        executor = self._platform_executor
+        reservations = executor.reservations() if executor is not None else None
+        if reservations is not None:
+            status_payload[KW.SUBSYSTEM_PLATFORM_RESERVATIONS] = reservations
         if self._client.notify_endpoint:
             status_payload["notify_endpoint"] = self._client.notify_endpoint
         status_payload.update(self._manifest_status_payload())
@@ -244,30 +275,41 @@ class SubsystemRuntime(
         state_getter = self._heartbeat_state_getter
         if state_getter is None:
             raise RuntimeError('Codec identity publication requires subsystem initialization')
-        payload = self._heartbeat_status_payload(state_getter, candidate_codec_identity=True)
-        response = exchange_control_request(payload, timeout_s=1.0, retries=1)
-        if not response or response.get('ok') is not True or response.get('res') != 'ok':
-            raise RuntimeError(f'Codec identity publication failed: {response}')
-        identity = payload[KW.PARAMETER]
-        self._codec_lifecycle.acknowledge_identity(identity['codec_metadata'], identity['contract_codecs'])
+        # Serialize capture, publication and acknowledgment with every status
+        # writer. A heartbeat built before the acknowledgment must never arrive
+        # afterward and remove the staged Event identity from Control.
+        with self._registration_lock:
+            payload = self._heartbeat_status_payload(state_getter, candidate_codec_identity=True)
+            response = exchange_control_request(payload, timeout_s=1.0, retries=1)
+            if not response or response.get('ok') is not True or response.get('res') != 'ok':
+                raise RuntimeError(f'Codec identity publication failed: {response}')
+            identity = payload[KW.PARAMETER]
+            self._codec_lifecycle.acknowledge_identity(identity['codec_metadata'], identity['contract_codecs'])
 
     def send_heartbeat_once(self) -> None:
         state_getter = self._heartbeat_state_getter
         if state_getter is None or self._client.down_reported or self._registration_keeper.registration_refused:
             return
-        try:
-            payload = self._heartbeat_status_payload(state_getter)
-        except Exception as exc:
-            self._logger.error(LOG_ID_HEARTBEAT, f"Heartbeat send failed: {exc}")
-            return
-        # The heartbeat thread and immediate lifecycle updates share one registration state.
         with self._registration_lock:
-            self._registration_keeper.heartbeat(
-                lambda: self._send_status(payload),
-                lambda: self._register_again(state_getter),
-            )
-            if self._registration_keeper.registration_lost:
+            try:
+                payload = self._heartbeat_status_payload(state_getter)
+            except Exception as exc:
+                self._logger.error(LOG_ID_HEARTBEAT, f"Heartbeat send failed: {exc}")
                 return
+            # Event shutdown can report the subsystem down while this heartbeat
+            # is collecting status or awaiting a reply. It ends this session.
+            def send_if_running():
+                failure = self._send_status(payload)
+                return None if self._client.down_reported else failure
+
+            if self._client.down_reported:
+                return
+            self._registration_keeper.heartbeat(send_if_running, lambda: self._register_again(state_getter))
+            if self._client.down_reported or self._registration_keeper.registration_lost:
+                return
+        if self._lifecycle_status_due:
+            # The state changed while this heartbeat was built or sent.
+            self.send_lifecycle_status()
         self._maybe_recover_control_registration()
         now = time.monotonic()
         if now < self._next_clock_status_refresh_at:
@@ -284,26 +326,29 @@ class SubsystemRuntime(
         Sends the status once and never registers again inline: when a
         re-registration holds the registration state, or the registration is
         already lost, the update is left to the next heartbeat (which carries
-        the new state, and registers again when needed). A refused status is
+        the new state, and registers again when needed). When it is a heartbeat
+        in progress, that heartbeat calls this again. A refused status is
         logged at error level; the next heartbeat finds and handles the loss.
         A permanent registration refusal suppresses further updates until restart.
         """
         state_getter = self._heartbeat_state_getter
         if state_getter is None or self._client.down_reported:
             return
-        try:
-            payload = self._heartbeat_status_payload(state_getter)
-        except Exception as exc:
-            self._logger.error(LOG_ID_HEARTBEAT, f"Lifecycle status update failed: {exc}")
-            return
-        state = payload[KW.PARAMETER][KW.SUBSYSTEM_LIFECYCLE_STATUS]
+        self._lifecycle_status_due = True  # Before the attempt, so that the holder of the lock sees it.
         if not self._registration_lock.acquire(blocking=False):
-            self._logger.info(LOG_ID_HEARTBEAT, f"Lifecycle status {state} is left to the next heartbeat: "
+            self._logger.info(LOG_ID_HEARTBEAT, f"Lifecycle status {state_getter()} is left to the next heartbeat: "
                                                 "a registration with Control is in progress")
             return
+        self._lifecycle_status_due = False
         try:
             if self._registration_keeper.registration_refused:
                 return
+            try:
+                payload = self._heartbeat_status_payload(state_getter)
+            except Exception as exc:
+                self._logger.error(LOG_ID_HEARTBEAT, f"Lifecycle status update failed: {exc}")
+                return
+            state = payload[KW.PARAMETER][KW.SUBSYSTEM_LIFECYCLE_STATUS]
             if self._registration_keeper.registration_lost:
                 self._logger.info(LOG_ID_HEARTBEAT, f"Lifecycle status {state} is left to the next heartbeat: "
                                                     "the registration with Control is being restored")
@@ -383,11 +428,13 @@ class SubsystemRuntime(
             return
         self._client.start_event_transport()
 
+        # A stop of its own: a thread that outlived stop_heartbeat() must end, not resume.
+        stop = self._heartbeat_stop = threading.Event()
+
         def heartbeat() -> None:
-            while not self._heartbeat_stop.wait(timeout=HEARTBEAT_PERIOD_S):
+            while not stop.wait(timeout=HEARTBEAT_PERIOD_S):
                 self.send_heartbeat_once()
 
-        self._heartbeat_stop.clear()
         self._heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
         self._heartbeat_thread.start()
 
@@ -408,7 +455,20 @@ class SubsystemRuntime(
                 return {}
             deployment = getattr(self._owner, "deployment_manifest", None)
             launch_bindings = self._snapshot_launch_bindings()
-            payload = subsystem_manifest_status_payload(manifest, deployment, launch_bindings)
+            # Building the public endpoint inventory parses the entire platform API.
+            # Reuse only the declaration snapshot for one prepared generation.
+            # Spatial state and live Control resolution stay outside this cache.
+            lifecycle = getattr(self, "_codec_lifecycle", None)
+            generation = (lifecycle.generation if "api.platform.v1" in
+                          getattr(lifecycle, "contract_codecs", {}) else 0)
+            cached = getattr(self, "_manifest_snapshot", None)
+            if (generation and cached and cached[0] is manifest and cached[1] is deployment
+                    and cached[2] == launch_bindings and cached[3] == generation):
+                payload = deepcopy(cached[4])
+            else:
+                payload = subsystem_manifest_status_payload(manifest, deployment, launch_bindings)
+                if generation and not payload.get("binding_errors"):
+                    self._manifest_snapshot = (manifest, deployment, launch_bindings, generation, deepcopy(payload))
             spatial_getter = getattr(self._owner, "spatial_status_payload", None)
             if callable(spatial_getter):
                 runtime_spatial = spatial_getter()

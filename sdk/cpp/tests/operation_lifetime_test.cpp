@@ -254,7 +254,7 @@ void drain_and_publication(bool throws) {
     bool held_handler, hook_early;
     {
         std::unique_lock<std::mutex> lock(fixture.gates.mutex);
-        fixture.gates.cv.wait_for(lock, 100ms, [&] { return fixture.gates.terminated || fixture.gates.hook_called; });
+        fixture.gates.cv.wait_for(lock, 50ms, [&] { return fixture.gates.terminated || fixture.gates.hook_called; });
         held_handler = !fixture.gates.terminated;
         hook_early = fixture.gates.hook_called;
     }
@@ -269,7 +269,7 @@ void drain_and_publication(bool throws) {
     bool held_result, result_entered, saw_cancel;
     {
         std::unique_lock<std::mutex> lock(fixture.gates.mutex);
-        fixture.gates.cv.wait_for(lock, 100ms, [&] { return fixture.gates.terminated || fixture.gates.hook_called; });
+        fixture.gates.cv.wait_for(lock, 50ms, [&] { return fixture.gates.terminated || fixture.gates.hook_called; });
         held_result = !fixture.gates.terminated && !fixture.gates.hook_called;
         result_entered = fixture.gates.result_entered;
         saw_cancel = fixture.gates.saw_cancel;
@@ -421,6 +421,41 @@ void admission_callback_terminate_refused(bool during_registration) {
     require(admitted, "refused callback termination disrupted Operation admission");
     require(fixture.gates.hook_called, "subsequent external termination did not run its hook");
 }
+
+// The cancel request arrives after the Operation was recorded and before its
+// worker exists.
+void canceled_before_the_handler_starts() {
+    Fixture fixture;
+    fixture.gates.release_handler = true;
+    Endpoint endpoint(fixture.options(), fixture.gates);
+    endpoint.initialize();
+    require(endpoint.state() == DeviceState::ready && endpoint.start_operation_server(), "fixture did not start");
+    const auto dispatch = fixture.client->handler_;
+    const auto ask = [&](const char* topic, const std::string& operation_id) {
+        ControlRequest request;
+        request.sender = "peer";
+        request.topic = topic;
+        const std::string body = "{\"request_id\":\"ask\",\"operation_id\":\"" + operation_id + "\"}";
+        request.payload.assign(body.begin(), body.end());
+        const auto reply = dispatch(std::move(request));
+        return std::string(reply.payload.begin(), reply.payload.end());
+    };
+    std::string operation_id;
+    fixture.client->on_register_ = [&] {
+        // An ID is a reading of the fixture's clock, which counts.
+        for (auto id = fixture.client->now_ns(); id > 0 && operation_id.empty(); --id)
+            if (ask("operation.cancel", std::to_string(id)).find("\"ok\":true") != std::string::npos) operation_id = std::to_string(id);
+    };
+    const auto receipt = start(dispatch, "early-cancel");
+    const auto is_canceled = [&] { return ask("operation.query", operation_id).find("\"state\":\"canceled\"") != std::string::npos; };
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (!is_canceled() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(5ms);
+    const bool canceled = is_canceled();
+    endpoint.terminate();
+    require(accepted(receipt) && receipt.find(operation_id) != std::string::npos && !operation_id.empty(), "the Operation was not admitted");
+    require(canceled, "the Operation did not end as canceled");
+    require(!fixture.gates.entered, "a canceled Operation started its handler");
+}
 } // namespace
 
 int main() {
@@ -433,6 +468,7 @@ int main() {
         callback_terminate_refused();
         admission_callback_terminate_refused(true);
         admission_callback_terminate_refused(false);
+        canceled_before_the_handler_starts();
         std::cout << "Operation lifetime checks passed\n";
         return 0;
     } catch (const std::exception& error) {

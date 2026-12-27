@@ -10,6 +10,10 @@ requires:
     contract: api.io.digital.timed_output.v1
     cardinality: one
     required: true
+  speaker:
+    contract: api.media.speaker.v1
+    cardinality: one
+    required: false
 
 provides:
   incinerator:

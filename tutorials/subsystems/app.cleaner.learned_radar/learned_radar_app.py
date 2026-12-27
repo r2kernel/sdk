@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import deque
 import argparse
 import hashlib
 import math
@@ -8,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -52,7 +52,8 @@ from runtime import (  # noqa: E402
     run_subsystem,
     wait_for_control_ready,
 )
-from standard_types import APP_STATUS, EMPTY, POSE_ESTIMATE  # noqa: E402
+from cleaner_contract import POSE  # noqa: E402
+from standard_types import APP_STATUS, EMPTY  # noqa: E402
 
 try:
     from r2kernel.wrapper.subsystem import AppSubsystem as _SubsystemImportCheck  # noqa: F401
@@ -116,16 +117,13 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         self._model_path = model_candidate.resolve()
         self._model = RadarPolicyModel.load(self._model_path)
         self._model_sha256 = hashlib.sha256(self._model_path.read_bytes()).hexdigest()[:12]
-        self._pose_history = deque(maxlen=160)
-        self._target_point = None
+        self._pose_history: deque[tuple[int, tuple[float, float, float]]] = deque(maxlen=160)
+        self._target_point: tuple[float, float] | None = None
         self._target_seen_ns = 0
         self._radar_session_id: str | None = None
         self._survey_until_ns = 0
         self._ignore_before_ns = 0
         self._target_number = 0
-        self._pose_lock = threading.RLock()
-        self._pose: tuple[float, float, float] | None = None
-        self._pose_timestamp_ns = 0
         self._run_transition_lock = threading.RLock()
         self._run_state_lock = threading.RLock()
         self._command_lock = threading.RLock()
@@ -139,11 +137,6 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
     def on_initialize(self) -> bool:
         if not super().on_initialize():
             return False
-        self.register_event_subscribe(
-            topic="pose_estimate",
-            type=POSE_ESTIMATE,
-            callback=self._on_pose_estimate,
-        )
         self.register_procedure("start", self._start, request_type=EMPTY, response_type=APP_STATUS)
         self.register_procedure("stop", self._stop, request_type=EMPTY, response_type=APP_STATUS)
         return True
@@ -167,22 +160,23 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         self._stop({})
         return super().on_stop()
 
-    def _on_pose_estimate(self, value: Any, timestamp: int, _timing: Any = None) -> None:
-        if not isinstance(value, dict) or str(value.get("frame_id") or "") != "map":
-            return
-        position = ((value.get("pose") or {}).get("position") or {})
-        with self._pose_lock:
-            self._pose = (float(position.get("x") or 0.0), float(position.get("y") or 0.0), _yaw_from_pose(value))
-            self._pose_timestamp_ns = int(timestamp)
-            self._pose_history.append((int(timestamp), self._pose))
+    def on_reset(self) -> bool:
+        self._stop({})
+        return super().on_reset()
 
     def _fresh_pose(self) -> tuple[float, float, float]:
-        with self._pose_lock:
-            if self._pose is None:
-                raise RuntimeError("learned radar policy is waiting for localization")
-            if self.now_ns() - self._pose_timestamp_ns > 2_000_000_000:
-                raise RuntimeError("learned radar policy localization is stale")
-            return self._pose
+        observation = self.platform.read_observations(POSE)
+        value = observation["payload"]
+        if value["frame_id"] != "map":
+            raise RuntimeError("learned radar policy requires a map pose")
+        if not 0 <= self.now_ns() - observation["observed_ns"] <= 2_000_000_000:
+            raise RuntimeError("learned radar policy localization is stale")
+        position = value["pose"]["position"]
+        pose = float(position["x"]), float(position["y"]), _yaw_from_pose(value)
+        # Radar returns are matched to the pose nearest their acquisition time.
+        if not self._pose_history or self._pose_history[-1][0] != observation["observed_ns"]:
+            self._pose_history.append((observation["observed_ns"], pose))
+        return pose
 
     def _start(self, _params: dict[str, Any] | None) -> dict[str, Any]:
         with self._run_transition_lock:
@@ -225,11 +219,7 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
             # check until the call returns. Once this section completes, no
             # canceled worker can issue a command after the Stop response.
             with self._command_lock:
-                self._safe_stop_drive()
-                try:
-                    applied = self._stop_drive()
-                except Exception as exc:
-                    applied = {"accepted": False, "reason": str(exc)}
+                stopped = self._safe_stop_drive()
 
             if worker is not None and worker is not threading.current_thread():
                 worker.join(timeout=1.0)
@@ -237,19 +227,20 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 if self._worker is worker and (worker is None or not worker.is_alive()):
                     self._worker = None
 
-            status = self._set_status(
-                action="learned_radar.stop",
-                result={
-                    "policy": "behavior_cloning_mlp",
-                    "model_sha256": self._model_sha256,
-                    "observation": {"detected": False, "target_id": None, "distance": None, "bearing_deg": None},
-                    "proposed": {"linear": 0.0, "angular": 0.0},
-                    "applied": applied,
-                },
-                active=False,
-            )
+            if stopped:
+                self._set_status(
+                    action="learned_radar.stop",
+                    result={
+                        "policy": "behavior_cloning_mlp",
+                        "model_sha256": self._model_sha256,
+                        "observation": {"detected": False, "target_id": None, "distance": None, "bearing_deg": None},
+                        "proposed": {"linear": 0.0, "angular": 0.0},
+                        "applied": self._stop_drive(),
+                    },
+                    active=False,
+                )
             self._publish_status(reason="learned_radar.stop")
-            return status
+            return self._status_payload(reason="learned_radar.stop")
 
     def _run_context(self) -> tuple[int, threading.Event]:
         with self._run_state_lock:
@@ -309,7 +300,7 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 if self._worker is current:
                     self._worker = None
 
-    def _status_payload_locked(self, *, reason):
+    def _status_payload_locked(self, *, reason: str) -> dict[str, Any]:
         payload = super()._status_payload_locked(reason=reason)
         point = self._target_point
         payload["target_lock"] = ({"number": self._target_number, "x": point[0], "y": point[1]}
@@ -324,20 +315,22 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         self._target_seen_ns = 0
         return True
 
-    def _tracked_observation(self, scan, pose):
+    def _tracked_observation(
+        self, scan: dict[str, Any], pose: tuple[float, float, float],
+    ) -> dict[str, Any] | None:
+        """Follow one map position, from the pose alone between fresh returns."""
+        tolerance_ns = self._settings["radar_pose_tolerance_ms"] * 1_000_000
         now = self.now_ns()
         fresh = [d for d in scan["detections"] if d.get("fresh") and d.get("observed_at_sync_ns", 0) > self._ignore_before_ns]
         frame = scan["source_frame_id"]
         mount = self.lookup_frame_transform(BODY_FRAME_ID, RADAR_FRAME_ID) if fresh and frame == RADAR_FRAME_ID else None
-        with self._pose_lock:
-            history = list(self._pose_history)
         candidates = []
         for item in fresh:
-            if not history:
+            if not self._pose_history:
                 break
             observed = item["observed_at_sync_ns"]
-            stamp, (x, y, yaw) = min(history, key=lambda sample: abs(sample[0] - observed))
-            if abs(stamp - observed) > 350_000_000:
+            stamp, (x, y, yaw) = min(self._pose_history, key=lambda sample: abs(sample[0] - observed))
+            if abs(stamp - observed) > tolerance_ns:
                 continue
             body = radar_detection_in_body(item, source_frame_id=frame, body_radar_transform=mount)
             bx, by = body["relative_x"], body["relative_y"]
@@ -350,10 +343,10 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         if self._target_point is None:
             return None
         matched = min(candidates, key=lambda pair: math.dist(pair[0], self._target_point), default=None)
-        confirmed = matched is not None and math.dist(matched[0], self._target_point) <= 0.025
+        confirmed = matched is not None and math.dist(matched[0], self._target_point) <= self._settings["learned_match_radius_m"]
         if confirmed:
             self._target_seen_ns = max(self._target_seen_ns, matched[1]["observed_at_sync_ns"])
-        if now - self._target_seen_ns > 4_200_000_000:
+        if now - self._target_seen_ns > self._settings["radar_lock_timeout_s"] * 1e9:
             # More than a full revolution without confirmation. Reacquire with a fresh scan.
             self._target_point = self._active_target_id = None
             return None
@@ -400,11 +393,13 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
         scan = self._scan(max_range=self._scan_range)
         self._require_current_run(generation, stop_event)
         if self._adopt_radar_session(scan.get("session_id")):
-            # A stationary request refreshes Mobile's encoder epoch before we
-            # trust pose history again. Give close targets one full 3 s sweep
-            # before the model is allowed to drive away from them.
+            # A zero reference refreshes Mobile's encoder epoch before we trust
+            # pose history again. Closing a session alone sends nothing when no
+            # session is open. Give close targets one full 3 s sweep before the
+            # model is allowed to drive away from them.
             self._ignore_before_ns = self.now_ns()
-            self._survey_until_ns = self._ignore_before_ns + 3_200_000_000
+            self._survey_until_ns = self._ignore_before_ns + int(self._settings["learned_survey_s"] * 1e9)
+            self._run_guarded(generation, stop_event, lambda: self._drive(vx=0.0, wz=0.0))
             self._wait_for_target_sample(generation, stop_event, survey=True)
             return
         x, y, heading = self._fresh_pose()
@@ -502,12 +497,13 @@ class LearnedRadarCleanerApp(CleanerApplicationBase):
                 raise
             except Exception:
                 pass
-            self._run_guarded(generation, stop_event, self._safe_stop_drive)
+            stopped = self._run_guarded(generation, stop_event, self._safe_stop_drive)
+
             def report_fault() -> None:
                 self._set_status(
                     action="learned_radar.fault",
                     result={"collected": False, "target": target, "steps": steps, "error": str(exc)},
-                    active=False,
+                    active=not stopped,
                 )
                 self._publish_status(reason="learned_radar.fault")
 
@@ -549,6 +545,7 @@ def main() -> int:
     parser.add_argument("--deployment-manifest", default=None)
     parser.add_argument("--user-data-path", default=None)
     args = parser.parse_args()
+    os.environ.setdefault("R2KERNEL_CONTRACT_SPEC_ROOTS", str(Path(__file__).resolve().parent / "spec"))
     ensure_control_running()
     wait_for_control_ready()
     run_subsystem(

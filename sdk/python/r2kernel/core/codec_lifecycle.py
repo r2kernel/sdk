@@ -5,6 +5,7 @@ from contextlib import contextmanager, nullcontext
 from functools import wraps
 from copy import deepcopy
 import threading
+from r2kernel.contract.action import action_message_refs, load_action
 from r2kernel.contract.loader import load_api_contract_spec, load_component_spec
 from r2kernel.interface.prepared_codec import PreparedSchemaContext, PreparedMessageCodec
 from r2kernel.spec_paths import spec_root_candidates, frozen_spec_sources
@@ -272,6 +273,14 @@ class CodecLifecycle:
                 api_ids.update(load_component_spec(contract).conformance_apis)
         contract_refs = {contract: self._contract_references(contract) for contract in contracts | api_ids}
         references.update(ref for refs in contract_refs.values() for ref in refs)
+        # Nested payloads are prepared from the same frozen spec snapshot as the
+        # envelope. Keep them out of api.platform.v1's exact reference set:
+        # different Apps legitimately request different subsets of the catalog.
+        for name, digest in getattr(manifest, 'action_hashes', {}).items():
+            action = load_action(name)
+            if digest != action['definition_hash'] or manifest.action_layout_hashes[name] != action['layout_hash']:
+                raise RuntimeError(f'Action changed after manifest validation: {name}')
+            references.update(action_message_refs(action))
         # Operation query/cancel IDs and timing envelopes are SDK-owned messages,
         # independent of the domain contract's payload types.
         references.update(('msg.core.common.primitive.v1/StringValue',

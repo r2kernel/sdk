@@ -19,6 +19,8 @@ from ._control_shm_server import ControlShmServerConnection
 
 
 DEFAULT_RUNTIME_IPC_SOCKET_MODE = 0o660
+# Control connects when it has a frame to send, and sends it at once.
+FIRST_REQUEST_TIMEOUT_S = 2.0
 
 
 def runtime_ipc_socket_mode() -> int:
@@ -120,6 +122,7 @@ class _LocalServerMixin:
 
     def _local_connection_loop(self, conn: socket.socket) -> None:
         current = threading.current_thread()
+        accepted_at = time.monotonic()
         control_shm_connection = None
         try:
             with conn:
@@ -164,7 +167,11 @@ class _LocalServerMixin:
                         )
                     except socket.timeout:
                         # Handler connections are persistent. A quiet interface must not lose its
-                        # channel while another operation is using the subsystem.
+                        # channel while another operation is using the subsystem. Before its first
+                        # request the peer is unknown, so it cannot wait here for long.
+                        if (not control_shm_connection.admitted
+                                and time.monotonic() - accepted_at >= FIRST_REQUEST_TIMEOUT_S):
+                            break
                         continue
                     except Exception as exc:
                         try:

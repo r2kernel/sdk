@@ -79,6 +79,7 @@ class GatewayComponentAdaptersTest(unittest.TestCase):
                     "R2KERNEL_CONTRACT_SPEC_ROOTS": str(package_root / "spec")}):
                 subsystem = subsystem_type.__new__(subsystem_type)
                 subsystem._logger = Mock()
+                subsystem._speaker = Mock()
                 subsystem._subsystem_manifest = load_subsystem_manifest(package_root / "subsystem.yaml")
                 manifest = subsystem._subsystem_manifest
                 subsystem._declared_apis = list(manifest.declared_apis)

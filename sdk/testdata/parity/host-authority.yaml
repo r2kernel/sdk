@@ -1,6 +1,6 @@
 # Verified Protocol host authority of an inbound Control request.
-# Read by sdk/python/tests/test_sdk_parity_cases.py and
-# sdk/cpp/tests/control_local_policy_test.cpp.
+# Read by sdk/python/tests/test_sdk_parity_cases.py,
+# sdk/cpp/tests/control_local_policy_test.cpp and sdk/rust/src/sender.rs.
 # sender: the request sender; verified: the manager connection was verified.
 # authority: what current_protocol_host_authority() returns while the handler
 # runs, with the sender the handler sees. error: expected substring of the

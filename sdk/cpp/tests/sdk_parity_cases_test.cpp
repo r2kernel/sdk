@@ -3,6 +3,7 @@
 // both SDKs accept and reject the same manifests with the same messages and
 // pick the same manifest files.
 #include "r2kernel/wrapper/manifest.hpp"
+#include "platform_task_parity.hpp"
 #include "r2kernel/wrapper/subsystem.hpp"
 
 #include <yaml-cpp/yaml.h>
@@ -116,6 +117,58 @@ int validation_cases(const fs::path& parity, const std::string& file_name, const
     return failures;
 }
 
+// A subsystem that starts with an accepted deployment logs exactly the
+// case's `warnings`, and an unresolved interface cannot be bound later.
+int warning_cases(const fs::path& parity, const fs::path& scratch) {
+    int failures = 0;
+    for (const auto& item : YAML::LoadFile((parity / "deployment-validation.yaml").string())["cases"]) {
+        if (!item["warnings"]) continue;
+        ++checked_cases;
+        const std::string name = item["name"].as<std::string>();
+        const fs::path root = scratch / ("warning-" + name);
+        for (const auto& file : item["files"]) write_file(root / file.first.as<std::string>(), file.second.as<std::string>());
+        write_file(root / "probe.yaml", "kind: r2kernel.subsystem\nversion: 1\nsubsystem: {name: probe, role: component}\n");
+        std::vector<std::string> logged;
+        SubsystemOptions options;
+        options.name = "probe";
+        options.user_data_path = root / "userdata";
+        options.manifest_path = root / "probe.yaml";
+        options.deployment_manifest_path = root / item["path"].as<std::string>();
+        options.log_sink = [&](std::string_view level, std::string_view, std::string_view, std::string_view message) {
+            if (level == "WARN") logged.emplace_back(message);
+        };
+        try {
+            Probe subsystem(options);
+            if (logged != item["warnings"].as<std::vector<std::string>>()) {
+                std::cerr << "warnings " << name << ": logged";
+                for (const auto& line : logged) std::cerr << " [" << line << "]";
+                std::cerr << '\n';
+                ++failures;
+            }
+            if (name == "deployment_unknown_provided_contract_not_connected") {
+                const auto& deployment = *subsystem.deployment_manifest();
+                const auto& localizer = deployment.subsystems.at("component.localizer");
+                std::string refusal;
+                try {
+                    (void)deployment.resolve("app.pick_place", "objects", BindingReference {"component.localizer", "map_state"});
+                } catch (const ManifestError& error) {
+                    refusal = error.what();
+                }
+                if (localizer.provides.at("map_state").visibility != "unresolved"
+                    || localizer.declared_apis() != std::vector<std::string> {"api.perception.query.v1"}
+                    || refusal.find("provides.map_state uses unknown public contract") == std::string::npos) {
+                    std::cerr << "warnings " << name << ": unresolved interface is bindable: " << refusal << '\n';
+                    ++failures;
+                }
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "warnings " << name << ": failed: " << error.what() << '\n';
+            ++failures;
+        }
+    }
+    return failures;
+}
+
 int search_cases(const fs::path& parity, const fs::path& scratch) {
     int failures = 0;
     for (const auto& item : YAML::LoadFile((parity / "manifest-search.yaml").string())["cases"]) {
@@ -176,6 +229,62 @@ int search_cases(const fs::path& parity, const fs::path& scratch) {
     return failures;
 }
 
+int user_data_cases(const fs::path& parity, const fs::path& scratch) {
+    int failures = 0;
+    for (const auto& item : YAML::LoadFile((parity / "user-data-folder.yaml").string())["cases"]) {
+        const std::string name = item["name"].as<std::string>();
+        ++checked_cases;
+        const fs::path root = fs::weakly_canonical(scratch) / ("user-data-" + name);
+        write_file(root / "work/subsystem.yaml", "kind: r2kernel.subsystem\nversion: 1\nsubsystem: {name: probe, role: component}\n");
+        std::map<fs::path, std::string> files;
+        for (const auto& file : item["files"]) files[root / file.first.as<std::string>()] = file.second.as<std::string>();
+        for (const auto& [path, text] : files) write_file(path, text);
+        ScopedEnvironment environment;
+        for (const char* variable : {"R2KERNEL_SUBSYSTEM_MANIFEST", "R2KERNEL_DEPLOYMENT_MANIFEST", "R2KERNEL_BINDINGS",
+                                     "R2KERNEL_PACKAGE_RUNTIME_DIR"})
+            environment.set(variable, std::nullopt);
+        if (item["runtime_dir"])
+            environment.set("R2KERNEL_PACKAGE_RUNTIME_DIR", replace_root(item["runtime_dir"].as<std::string>(), root));
+        ScopedDirectory directory(root / "work");
+        SubsystemOptions options;
+        options.name = "probe";
+        if (item["user_data"]) options.user_data_path = replace_root(item["user_data"].as<std::string>(), root);
+        const fs::path folder = root / item["folder"].as<std::string>();
+        std::string settings = "{", saved;
+        for (const auto& setting : item["settings"])
+            settings += '"' + setting.first.as<std::string>() + "\":" + setting.second.as<std::string>();
+        saved = settings + (settings == "{" ? "" : ",") + "\"saved\":1}";
+        settings += "}";
+        std::string outcome;
+        try {
+            Probe subsystem(options);
+            if (subsystem.config_data() != settings) outcome += " settings " + subsystem.config_data();
+            if (fs::weakly_canonical(fs::absolute(subsystem.user_data_path())) != folder)
+                outcome += " folder " + subsystem.user_data_path().string();
+            if (fs::exists(folder / "config") != item["is_created"].as<bool>()) outcome += " wrong creation of the file";
+            if (subsystem.config_reload() != settings) outcome += " reloaded " + subsystem.config_data();
+            subsystem.config_set("1", "saved", true);
+            Probe again(options);
+            if (again.config_data() != saved) outcome += " saved " + again.config_data();
+            for (const auto& [path, text] : files) {
+                std::ifstream file(path);
+                const std::string now {std::istreambuf_iterator<char>(file), {}};
+                if (path != folder / "config" && now != text) outcome += " changed " + path.string();
+            }
+            for (const auto& entry : fs::recursive_directory_iterator(root))
+                if (entry.path().filename() == "config" && entry.path() != folder / "config" && files.count(entry.path()) == 0)
+                    outcome += " made " + entry.path().string();
+        } catch (const std::exception& error) {
+            outcome = std::string("failed: ") + error.what();
+        }
+        if (!outcome.empty()) {
+            std::cerr << "user-data-folder " << name << ":" << outcome << '\n';
+            ++failures;
+        }
+    }
+    return failures;
+}
+
 }  // namespace
 
 int main() {
@@ -192,7 +301,10 @@ int main() {
     try {
         failures += validation_cases(parity, "manifest-validation.yaml", scratch);
         failures += validation_cases(parity, "deployment-validation.yaml", scratch);
+        failures += warning_cases(parity, scratch);
         failures += search_cases(parity, scratch);
+        failures += user_data_cases(parity, scratch);
+        platform_task_parity::run(parity);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         failures += 1;

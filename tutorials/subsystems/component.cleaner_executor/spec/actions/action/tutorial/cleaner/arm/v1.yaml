@@ -1,0 +1,13 @@
+version: 1
+id: action.tutorial.cleaner.arm.v1
+kind: action
+type: task
+description: Move the cleaner arm to a normalized extension from zero (stowed) to one (fully extended).
+effect: physical
+input: msg.core.common.primitive.v1/Float64Value
+result: msg.core.common.primitive.v1/BoolValue
+feedback: msg.core.common.primitive.v1/Empty
+semantics:
+  preconditions: The arm is available and the extension is in the closed interval from zero to one.
+  completion: A true result confirms the simulated servo accepted the target extension. Physical arrival is not measured.
+  cancel: Request cancellation and wait for the arm operation to stop.

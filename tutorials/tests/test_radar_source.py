@@ -473,6 +473,7 @@ class RadarSourceGatewayTest(unittest.TestCase):
         gateway = DeviceGatewaySubsystem.__new__(DeviceGatewaySubsystem)
         gateway.register_control_endpoint = Mock()
         gateway._logger = Mock()
+        gateway._speaker = Mock()
 
         gateway.on_initialize()
 

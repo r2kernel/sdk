@@ -13,6 +13,8 @@ provides:
     visibility: public
   timed_digital_output:
     contract: api.io.digital.timed_output.v1
+  speaker:
+    contract: api.media.speaker.v1
   radar_source:
     contract: api.sensor.radar.source.v1
   gnss_source:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import types
 import unittest
+from unittest import mock
 
 from r2kernel.core.event_client import EventClient
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
@@ -135,6 +136,35 @@ class ProcedureServerLifecycleTests(unittest.TestCase):
         self.assertEqual(logger.errors, [])
         self.assertNotEqual(callback_thread_ids[0], stop_thread_ids[0])
         self.assertFalse(runtime._control_dispatch_running)
+
+
+class HeartbeatThreadTests(unittest.TestCase):
+    def test_a_thread_that_outlives_stop_ends_instead_of_resuming(self) -> None:
+        runtime = object.__new__(SubsystemRuntime)
+        runtime._heartbeat_thread = None
+        runtime._heartbeat_stop = threading.Event()
+        runtime._client = types.SimpleNamespace(start_event_transport=lambda: None)
+        blocked, release, senders = threading.Event(), threading.Event(), []
+
+        def send() -> None:
+            senders.append(threading.current_thread())
+            if len(senders) == 1:  # Control does not answer the first heartbeat.
+                blocked.set()
+                release.wait(timeout=10.0)
+
+        runtime.send_heartbeat_once = send
+        with mock.patch("r2kernel.core.subsystem_runtime.HEARTBEAT_PERIOD_S", 0.01):
+            runtime.start_heartbeat(state_getter=lambda: "Ready")
+            first = runtime._heartbeat_thread
+            self.assertTrue(blocked.wait(timeout=5.0))
+            runtime.stop_heartbeat()
+            self.assertTrue(first.is_alive())
+            runtime.start_heartbeat(state_getter=lambda: "Ready")
+            release.set()
+            first.join(timeout=5.0)
+            self.assertFalse(first.is_alive())
+            runtime.stop_heartbeat()
+        self.assertEqual(senders.count(first), 1)
 
 
 if __name__ == "__main__":

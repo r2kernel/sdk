@@ -1,0 +1,10 @@
+version: 1
+id: action.cell.workpiece_presence.v1
+kind: action
+type: observation
+description: Read the item identity at a logical station. The request names the station in instance_id.
+effect: read_only
+observation: msg.cell.v1/WorkpiecePresence
+semantics:
+  source: Station sensing or equivalent item tracking on the platform.
+  freshness: Use the sample time in observed_ns and require a new sample after the consumer's age limit.

@@ -4,6 +4,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.codec_lifecycle import CodecLifecycle
 from r2kernel.core.request_context import OperationRecord, RequestContext
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
@@ -28,6 +29,7 @@ def _runtime() -> SubsystemRuntime:
     runtime._procedure_handler_context = threading.local()
     runtime._control_handler = None
     runtime._control_server_enabled = True
+    runtime._handler_admission = HandlerAdmission()
     runtime._timestamp_getter = lambda: 100
     runtime._logger = SimpleNamespace(error=lambda *args: None)
     runtime._codec_lifecycle = CodecLifecycle(runtime)

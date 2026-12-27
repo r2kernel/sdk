@@ -4,6 +4,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.codec_lifecycle import CodecLifecycle
 from r2kernel.core.subsystem_runtime import SubsystemRuntime
 from r2kernel.manifest import InterfaceDeclaration
@@ -23,6 +24,7 @@ class RawControlRegistrationTest(unittest.TestCase):
         runtime._procedure_handler_context = threading.local()
         runtime._control_handler = None
         runtime._control_server_enabled = True
+        runtime._handler_admission = HandlerAdmission()
         runtime._timestamp_getter = lambda: 100
         runtime._logger = SimpleNamespace(error=lambda *args: None)
         runtime._codec_lifecycle = CodecLifecycle(runtime)

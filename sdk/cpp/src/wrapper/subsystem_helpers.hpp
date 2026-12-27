@@ -44,9 +44,15 @@ struct SubsystemLifecycleState {
     // Protected by flight_mutex; unequal values identify the active flight.
     std::uint64_t flight_started = 0;
     std::uint64_t flight_finished = 0;
+    bool is_terminating() const { return flight_started != flight_finished; }
+    // Control and Procedure handlers that run, protected by flight_mutex too:
+    // a request is either refused or waited for (HandlerAdmission).
+    std::size_t running_handlers = 0;
+    std::condition_variable handler_finished;
     // Admission reservations cover topic setup as well as worker creation.
     std::mutex operation_mutex;
-    std::condition_variable operation_admissions_finished;
+    // Notified when an admission or a worker ends.
+    std::condition_variable operation_work_ended;
     bool operation_admission_open = false;
     bool operation_draining = false;
     std::uint64_t operation_generation = 0;
@@ -62,6 +68,12 @@ struct SubsystemLifecycleState {
 // their cancellation, and how long it then waits again (0.25 s).
 constexpr auto kOperationShutdownGrace = std::chrono::milliseconds(1000);
 constexpr auto kOperationCancelGrace = std::chrono::milliseconds(250);
+// How long Operations delay on_terminate() at most, including the return of
+// their handlers and requests still being accepted (Rust STOP_GRACE).
+constexpr auto kOperationStopGrace = std::chrono::milliseconds(1500);
+// How long terminate() waits for running Control and Procedure handlers.
+constexpr auto kHandlerShutdownGrace = std::chrono::milliseconds(1000);
+constexpr char kProcedureServerStopped[] = "procedure server is not running";
 
 bool is_terminal_operation_state(std::string_view state) {
     return state == "succeeded" || state == "failed" || state == "canceled" || state == "rejected";
@@ -124,12 +136,54 @@ std::shared_ptr<SubsystemLifecycleState> subsystem_lifecycle_lock(const Subsyste
     return entry;
 }
 
+// One request for a Control or Procedure handler. None starts while terminate()
+// runs, including its wait for another transition and the on_terminate() hook.
+class HandlerAdmission {
+public:
+    explicit HandlerAdmission(const std::shared_ptr<SubsystemLifecycleState>& state) : state_(state) {
+        std::lock_guard<std::mutex> lock(state_->flight_mutex);
+        if (state_->is_terminating()) return;
+        ++state_->running_handlers;
+        admitted_ = true;
+        previous_ = current_;
+        current_ = this;
+    }
+    ~HandlerAdmission() {
+        if (!admitted_) return;
+        current_ = previous_;
+        {
+            std::lock_guard<std::mutex> lock(state_->flight_mutex);
+            --state_->running_handlers;
+        }
+        state_->handler_finished.notify_all();
+    }
+    HandlerAdmission(const HandlerAdmission&) = delete;
+    HandlerAdmission& operator=(const HandlerAdmission&) = delete;
+    explicit operator bool() const { return admitted_; }
+    // Waits for the handlers of other threads: one that calls terminate()
+    // itself cannot finish first. Returns how many still run at the deadline.
+    static std::size_t wait_for_others(SubsystemLifecycleState& state, std::chrono::steady_clock::time_point deadline) {
+        std::size_t own = 0;
+        for (auto* admission = current_; admission; admission = admission->previous_)
+            if (admission->state_.get() == &state) ++own;
+        std::unique_lock<std::mutex> lock(state.flight_mutex);
+        (void)state.handler_finished.wait_until(lock, deadline, [&] { return state.running_handlers <= own; });
+        return state.running_handlers - own;
+    }
+private:
+    std::shared_ptr<SubsystemLifecycleState> state_;
+    bool admitted_ = false;
+    HandlerAdmission* previous_ = nullptr;
+    inline static thread_local HandlerAdmission* current_ = nullptr;
+};
+
 // Reservations cover topic setup as well as registration of the worker.
 class OperationAdmission {
 public:
     explicit OperationAdmission(const std::shared_ptr<SubsystemLifecycleState>& state) : state_(state) {
+        std::lock_guard<std::mutex> flight(state_->flight_mutex);
         std::lock_guard<std::mutex> lock(state_->operation_mutex);
-        if (state_->operation_admission_open && !state_->operation_draining) {
+        if (state_->operation_admission_open && !state_->operation_draining && !state_->is_terminating()) {
             admitted_ = true;
             generation_ = state_->operation_generation;
             ++state_->operation_admissions;
@@ -144,7 +198,7 @@ public:
             std::lock_guard<std::mutex> lock(state_->operation_mutex);
             --state_->operation_admissions;
         }
-        state_->operation_admissions_finished.notify_all();
+        state_->operation_work_ended.notify_all();
     }
     OperationAdmission(const OperationAdmission&) = delete;
     OperationAdmission& operator=(const OperationAdmission&) = delete;
@@ -175,7 +229,7 @@ public:
         : state_(state) {
         std::lock_guard<std::mutex> flight(state_->flight_mutex);
         std::lock_guard<std::mutex> lock(state_->operation_mutex);
-        if (!state_->operation_draining && state_->flight_started == state_->flight_finished) {
+        if (!state_->operation_draining && !state_->is_terminating()) {
             enabled = true;
             state_->operation_admission_open = true;
             ++state_->operation_admissions;
@@ -191,7 +245,7 @@ public:
             std::lock_guard<std::mutex> lock(state_->operation_mutex);
             --state_->operation_admissions;
         }
-        state_->operation_admissions_finished.notify_all();
+        state_->operation_work_ended.notify_all();
     }
     explicit operator bool() const { return admitted_; }
     static bool active_for(const SubsystemLifecycleState* state) {
@@ -231,10 +285,32 @@ void drain_operation_workers(SubsystemLifecycleState& state) {
     std::list<OperationWorker> workers;
     {
         std::unique_lock<std::mutex> lock(state.operation_mutex);
-        state.operation_admissions_finished.wait(lock, [&] { return state.operation_admissions == 0; });
+        state.operation_work_ended.wait(lock, [&] { return state.operation_admissions == 0; });
         workers.splice(workers.end(), state.operation_workers);
     }
     join_operation_workers(workers);
+}
+
+// Waits, at most until deadline, for what drain_operation_workers() joins.
+bool wait_for_operation_workers(SubsystemLifecycleState& state, std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock<std::mutex> lock(state.operation_mutex);
+    return state.operation_work_ended.wait_until(lock, deadline, [&state] {
+        if (state.operation_admissions != 0) return false;
+        for (const auto& worker : state.operation_workers)
+            if (!worker.finished.load(std::memory_order_acquire)) return false;
+        return true;
+    });
+}
+
+// Waits, at most until deadline, for a registration in another thread. It
+// polls: the mutex is a member of the public class and has no timed lock.
+bool wait_for_event_registration(std::recursive_mutex& registration, std::chrono::steady_clock::time_point deadline) {
+    while (!registration.try_lock()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    registration.unlock();
+    return true;
 }
 
 class OperationDrain {

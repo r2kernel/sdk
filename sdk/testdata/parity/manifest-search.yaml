@@ -1,6 +1,7 @@
 # Subsystem and deployment manifest discovery of a Subsystem named "probe".
-# Read by sdk/python/tests/test_sdk_parity_cases.py and
-# sdk/cpp/tests/sdk_parity_cases_test.cpp.
+# Read by sdk/python/tests/test_sdk_parity_cases.py,
+# sdk/cpp/tests/sdk_parity_cases_test.cpp and
+# sdk/rust/src/manifest/parity_tests.rs.
 #
 # The drivers create `files` under an empty root (a minimal subsystem manifest
 # for *subsystem.yaml, an empty deployment for the rest), change to `cwd`, set

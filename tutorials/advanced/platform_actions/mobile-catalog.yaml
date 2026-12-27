@@ -1,0 +1,6 @@
+kind: platform_catalog
+version: 1
+entries:
+  - id: action.mobility.drive_reference.v1
+    provider: drive
+    resources: [base_drive]

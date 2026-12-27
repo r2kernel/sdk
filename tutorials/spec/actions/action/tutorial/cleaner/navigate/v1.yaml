@@ -1,0 +1,13 @@
+version: 1
+id: action.tutorial.cleaner.navigate.v1
+kind: action
+type: task
+description: Navigate the cleaner base to a pose in the requested reference frame.
+effect: physical
+input: msg.navigation.v1/NavigateToPoseRequest
+result: msg.navigation.v1/NavigationResult
+feedback: msg.navigation.v1/NavigationFeedback
+semantics:
+  preconditions: Localization is available and the target frame is resolvable.
+  completion: The navigation controller reports the goal reached and the base stopped.
+  cancel: Request cancellation and wait for the navigation operation to stop.

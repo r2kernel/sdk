@@ -1,6 +1,7 @@
 # Mode of the local Control handler socket for R2KERNEL_RUNTIME_IPC_SOCKET_MODE.
-# Read by sdk/python/tests/test_sdk_parity_cases.py and
-# sdk/cpp/tests/control_local_policy_test.cpp. The drivers set
+# Read by sdk/python/tests/test_sdk_parity_cases.py,
+# sdk/cpp/tests/control_local_policy_test.cpp and
+# sdk/rust/src/control_runtime.rs. The drivers set
 # R2KERNEL_RUNTIME_IPC_GROUP to a group that does not exist, so no chown runs.
 # env: the variable's value (null: unset). mode: expected octal mode.
 # error: expected substring of the rejection (no mode).

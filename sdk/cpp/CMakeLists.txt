@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(r2kernel_cpp VERSION 1.0.2 LANGUAGES CXX)
+project(r2kernel_cpp VERSION 1.1.0 LANGUAGES CXX)
 
 include(CTest)
 
 set(
     R2KERNEL_CPP_RELEASE_VERSION
-    "1.0.2"
+    "1.1.0"
     CACHE STRING
     "Full R2Kernel C++ SDK release version, including prerelease suffixes."
 )
@@ -227,7 +227,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/include" "${R2KERNEL_RUST_CORE_INCLUDE_DIR}")
     target_link_libraries(r2kernel_cpp_internal PUBLIC r2kernel::comm ${R2KERNEL_YAML_CPP_TARGET} Threads::Threads)
     # Offline Subsystem regressions sharing tests/subsystem_offline_fixture.hpp.
-    foreach(_offline_test IN ITEMS subsystem_lifecycle subsystem_registration subsystem_parity raw_control_metadata
+    foreach(_offline_test IN ITEMS subsystem_lifecycle subsystem_termination subsystem_registration subsystem_parity raw_control_metadata
             event_registration_rollback)
         add_executable(r2kernel_cpp_${_offline_test}_test tests/${_offline_test}_test.cpp)
         target_include_directories(r2kernel_cpp_${_offline_test}_test PRIVATE ${R2KERNEL_YAML_CPP_INCLUDE_DIR})
@@ -243,7 +243,7 @@ if(BUILD_TESTING)
         target_include_directories(r2kernel_cpp_control_result_test PRIVATE include "${R2KERNEL_RUST_CORE_INCLUDE_DIR}" ${R2KERNEL_YAML_CPP_INCLUDE_DIR})
         target_link_libraries(r2kernel_cpp_control_result_test PRIVATE "${R2KERNEL_RUST_CORE_LIBRARY}" ${R2KERNEL_YAML_CPP_TARGET} Threads::Threads)
         add_test(NAME r2kernel_cpp_control_result_test COMMAND r2kernel_cpp_control_result_test)
-        set(_control_tests control_shm control_prepared control_session control_requests event_receive_growth)
+        set(_control_tests control_shm control_prepared control_session control_requests event_receive_growth local_endpoints)
         if(EXISTS "${_parity_cases}")
             list(APPEND _control_tests control_local_policy)
         endif()

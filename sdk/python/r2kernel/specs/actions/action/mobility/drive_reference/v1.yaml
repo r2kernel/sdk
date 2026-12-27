@@ -1,0 +1,12 @@
+version: 1
+id: action.mobility.drive_reference.v1
+kind: action
+type: session
+description: Send bounded velocity references during an exclusive drive lease.
+effect: physical
+input: msg.locomotion.velocity.v1/VelocityCommand
+observation: msg.locomotion.mobile_base.v1/MobileBaseState
+semantics:
+  frame: Mobile base body frame.
+  units: Linear velocity in metres per second and angular velocity in radians per second.
+  expiry: Discard expired references and return to the device's declared stop or hold state.

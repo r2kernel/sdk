@@ -308,7 +308,7 @@ void Subsystem::terminate() {
     }
     {
         std::unique_lock<std::mutex> lock(lifecycle_state->flight_mutex);
-        if (lifecycle_state->flight_started != lifecycle_state->flight_finished) {
+        if (lifecycle_state->is_terminating()) {
             // Compare with the completed generation observed on arrival, not
             // the current active flight: a newer flight may start first.
             const auto completed = lifecycle_state->flight_finished;
@@ -331,10 +331,15 @@ void Subsystem::terminate() {
     TerminationActivity termination_activity(lifecycle_state.get());
     OperationDrain operation_drain(*lifecycle_state, operation_server_enabled_);
     transition.unlock();
+    // Requests are refused since the flight began. Running handlers may use
+    // what on_terminate() releases, so it waits for them, but not for long:
+    // Control kills a managed process 3 s after SIGTERM.
+    const auto handler_deadline = std::chrono::steady_clock::now() + kHandlerShutdownGrace;
+    const auto operation_deadline = std::chrono::steady_clock::now() + kOperationStopGrace;
     // Running Operations end as the Python stop_operation_server ends them:
     // a grace period to finish, then a cancel request for each unfinished one,
     // published as a cancel_requested state event while the Event transport is
-    // still up. Their workers are then joined before on_terminate().
+    // still up. Their workers then get the rest of kOperationStopGrace.
     (void)wait_for_operation_quiescence(*lifecycle_state, heartbeat_state_mutex_, operation_records_,
                                         kOperationShutdownGrace);
     std::vector<std::shared_ptr<OperationRecord>> canceled;
@@ -359,13 +364,27 @@ void Subsystem::terminate() {
             logger_.error(kOperationTag, std::string("cancel_requested publication failed: ") + exc.what());
         }
     }
-    drain_operation_workers(*lifecycle_state);
-    {
-        // Wait for an in-flight registration to finish; then release the lock
-        // before joining callback threads, which may themselves register Events.
-        std::lock_guard<std::recursive_mutex> registration(event_registration_mutex_);
+    // One still being accepted gets no worker any more (OperationDrain). Its
+    // request, or an Event registration, can wait for a Control that hangs.
+    if (!wait_for_operation_workers(*lifecycle_state, operation_deadline)) {
+        logger_.warning(kLifecycleTag, "An Operation, or a request to start one, did not finish in time; on_terminate() runs beside it");
+    }
+    if (!wait_for_event_registration(event_registration_mutex_, operation_deadline)) {
+        logger_.warning(kLifecycleTag, "An Event registration did not finish in time; on_terminate() runs beside it");
+    }
+    if (const auto running = HandlerAdmission::wait_for_others(*lifecycle_state, handler_deadline)) {
+        logger_.warning(kLifecycleTag, std::to_string(running)
+            + " Control or Procedure handler(s) did not finish in time; on_terminate() runs beside them");
     }
     run_phase("terminate", [this]() { return on_terminate(); }, DeviceState::ready, DeviceState::error);
+    // The rest has no limit: these threads use the Subsystem, which the caller
+    // may destroy after terminate(), and the Event transport.
+    drain_operation_workers(*lifecycle_state);
+    {
+        // Release the lock before joining callback threads, which may
+        // themselves register Events.
+        std::lock_guard<std::recursive_mutex> registration(event_registration_mutex_);
+    }
     if (core_client_) {
         core_client_->stop_event_transport();
     }

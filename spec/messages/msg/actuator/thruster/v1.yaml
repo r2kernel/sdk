@@ -1,0 +1,89 @@
+version: 1
+id: msg.actuator.thruster.v1
+kind: message_set
+description: Periodic thruster Control request, typed domain response, and the payloads they carry.
+imports:
+  msg.control: v1
+messages:
+  ThrusterCommand:
+    description: >-
+      One command for every thruster of the device. With armed true, a command
+      that leaves one out, names an unknown one or has a value that is not
+      finite is rejected as a whole.
+    fields:
+    - name: armed
+      type: bool
+      description: >-
+        False stops every thruster, whatever the other fields contain. A stopped
+        device accepts true only after a command with false, and only with every
+        value at zero.
+    - name: mode
+      type: string
+      description: speed, values in rad/s, or throttle, values as a fraction of full output from 0 to 1, or from -1 for a device that can reverse.
+    - name: names
+      type: vector<string>
+      description: Thruster names from the device configuration. The order is free.
+    - name: value
+      type: vector<float64>
+      description: >-
+        One value per name. Zero stops the thruster. The device limits a value to
+        its range. Only a device that can reverse has a range below zero.
+  ThrusterState:
+    description: Measured state. An omitted vector means that the device does not measure the value.
+    fields:
+    - name: armed
+      type: bool
+      description: True while the thrusters follow the commanded values.
+    - name: stop_reason
+      type: string
+      optional: true
+      description: >-
+        Why the device disarmed itself, update_gap, link_lost, or fault. Omitted
+        after the next command with armed false.
+    - name: names
+      type: vector<string>
+    - name: speed_radps
+      type: vector<float64>
+      optional: true
+    - name: thrust_n
+      type: vector<float64>
+      optional: true
+      description: Measured thrust along the thrust axis. Never an estimate or simulator truth.
+    - name: torque_nm
+      type: vector<float64>
+      optional: true
+      description: Measured torque about the thrust axis. Never an estimate or simulator truth.
+    - name: voltage_v
+      type: vector<float32>
+      optional: true
+    - name: current_a
+      type: vector<float32>
+      optional: true
+    - name: temperature_c
+      type: vector<float32>
+      optional: true
+    - name: fault_code
+      type: vector<uint32>
+      optional: true
+      description: Device fault code per thruster, zero without a fault.
+  ThrusterControlRequest:
+    description: Periodic thruster Control request carrying one command per cycle.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: command
+      type: ThrusterCommand
+  ThrusterControlResponse:
+    description: Domain application status and the last sampled device state.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: status
+      type: string
+      description: applied, rejected, or device_error.
+    - name: state
+      type: ThrusterState
+      optional: true
+    - name: detail
+      type: string
+      optional: true

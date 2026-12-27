@@ -305,8 +305,12 @@
         const int rc = r2kernel_lock_open(lock_name.c_str(), &handle);
         if (rc == 0 && handle != nullptr) {
             locks.emplace(subscriber, handle);
-            if (subscriber == "stamped_stream_runtime" || subscriber == "__ws_event_bridge__") {
-                const auto slot_it = publish_slots.find(topic);
+            const auto slot_it = publish_slots.find(topic);
+            if (subscriber != "stamped_stream_runtime" && subscriber != "__ws_event_bridge__") {
+                // An Event written since the subscriber read the slots did not wake it.
+                if (slot_it != publish_slots.end() && slot_it->second.generation > 0)
+                    (void)r2kernel_lock_post(handle);
+            } else {
                 if (slot_it != publish_slots.end() && runtime.shm_handle != nullptr) {
                     R2KernelShmSlotInfo slot {};
                     if (r2kernel_shm_read_snapshot(runtime.shm_handle, slot_it->second.slot_index, nullptr, &slot, nullptr, 0) == 0 &&

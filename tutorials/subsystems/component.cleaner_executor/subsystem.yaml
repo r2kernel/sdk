@@ -1,0 +1,43 @@
+kind: r2kernel.subsystem
+version: 1
+
+subsystem:
+  name: component.cleaner_executor
+  role: component
+
+platform:
+  catalog: catalog.yaml
+
+requires:
+  localization:
+    contract: component.localizer.v1
+    cardinality: one
+    required: true
+  mobility:
+    contract: component.mobile_base.odometry.v2
+    cardinality: one
+    required: true
+  navigation:
+    contract: component.navigation.v1
+    cardinality: one
+    required: true
+  manipulation:
+    contract: component.manipulator.v1
+    cardinality: one
+    required: true
+  gripper:
+    contract: component.gripper.v1
+    cardinality: one
+    required: true
+  incinerator:
+    contract: component.trigger_actuator.v1
+    cardinality: one
+    required: true
+  perception:
+    contract: component.perception.v1
+    cardinality: one
+    required: true
+
+provides:
+  platform_executor:
+    contract: component.platform_executor.v1

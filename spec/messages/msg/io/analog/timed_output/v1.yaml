@@ -1,0 +1,39 @@
+version: 1
+id: msg.io.analog.timed_output.v1
+kind: message_set
+description: Periodic analog output Control request and typed response.
+imports:
+  msg.control: v1
+  msg.core.common.primitive: v1
+messages:
+  AnalogTimedOutputControlRequest:
+    description: >-
+      A command establishes or replaces the output value. A keep cycle carries no
+      output payload and explicitly maintains the same positive state_revision.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: output
+      type: msg.core.common.primitive/IndexedFloat32Value
+      optional: true
+      description: >-
+        Value in the unit that the device configuration declares for the channel.
+        A value outside the configured range is rejected.
+  AnalogTimedOutputControlResponse:
+    description: >-
+      Typed output-domain result. observed_value is present only when provider
+      hardware supplies an actual readback.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: status
+      type: string
+      description: applied, rejected, or device_error.
+    - name: channel_index
+      type: uint32
+    - name: observed_value
+      type: float32
+      optional: true
+    - name: detail
+      type: string
+      optional: true

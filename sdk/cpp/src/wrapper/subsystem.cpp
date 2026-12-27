@@ -3,6 +3,7 @@
 
 #include "contract_loader.hpp"
 #include "logged_problem_capture.hpp"
+#include "manifest_unresolved.hpp"
 #include "best_effort_notification.hpp"
 #include "control_dispatch_publication.hpp"
 #include "../core/callback_authority_scope.hpp"

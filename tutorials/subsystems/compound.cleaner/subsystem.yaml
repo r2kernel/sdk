@@ -77,10 +77,6 @@ requires:
     contract: component.mobile_base.odometry.v2
     cardinality: one
     required: true
-  navigation:
-    contract: component.navigation.v1
-    cardinality: one
-    required: true
   manipulation:
     contract: component.manipulator.v1
     cardinality: one
@@ -89,41 +85,17 @@ requires:
     contract: component.gripper.v1
     cardinality: one
     required: true
-  incinerator:
-    contract: component.trigger_actuator.v1
-    cardinality: one
-    required: true
   perception:
     contract: component.perception.v1
     cardinality: one
     required: true
+  executor:
+    contract: component.platform_executor.v1
+    cardinality: one
+    required: true
 
 exports:
-  localization:
-    contract: api.localization.v1
+  platform:
+    contract: api.platform.v1
     from:
-      requirement: localization
-  body_motion:
-    contract: api.locomotion.velocity_reference.v1
-    from:
-      requirement: mobility
-  goal_navigation:
-    contract: api.navigation.v1
-    from:
-      requirement: navigation
-  articulated_trajectory:
-    contract: api.motion.articulated.trajectory.v1
-    from:
-      requirement: manipulation
-  gripper_control:
-    contract: api.end_effector.gripper.v1
-    from:
-      requirement: gripper
-  trash_disposal:
-    contract: api.actuation.trigger.v1
-    from:
-      requirement: incinerator
-  object_detection:
-    contract: api.perception.query.v1
-    from:
-      requirement: perception
+      requirement: executor

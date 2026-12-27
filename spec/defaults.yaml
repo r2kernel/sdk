@@ -6,6 +6,8 @@ description: >-
 namespaces:
   msg.actuator.drive: v1
   msg.actuator.servo: v1
+  msg.actuator.thruster: v1
+  msg.cell: v1
   msg.control: v1
   msg.core.common.primitive: v1
   msg.core.common.result: v1
@@ -13,24 +15,34 @@ namespaces:
   msg.core.linalg: v1
   msg.core.spatial: v1
   msg.diagnostics.health: v1
+  msg.io.analog.timed_output: v1
   msg.io.digital.timed_output: v1
+  msg.io.input: v1
   msg.localization: v1
   msg.locomotion.legged: v1
   msg.locomotion.mobile_base: v1
   msg.locomotion.velocity: v1
   msg.mapping: v1
+  msg.material.transfer: v1
+  msg.media.audio: v1
+  msg.motion.articulated.power: v1
   msg.motion.articulated: v1
+  msg.motion.controlled_stop: v1
   msg.motion.execution: v1
   msg.motion.manipulator: v1
   msg.navigation: v1
   msg.perception: v1
+  msg.platform: v1
   msg.positioning: v1
   msg.sensor.camera: v1
   msg.sensor.depth: v1
+  msg.sensor.force_torque: v1
   msg.sensor.gnss: v1
+  msg.sensor.imu: v1
   msg.sensor.lidar: v1
   msg.sensor.pointcloud: v1
   msg.sensor.radar: v1
+  msg.sensor.radar4d: v1
   msg.sensor.rgbd: v1
   msg.stream: v1
   msg.visual: v1

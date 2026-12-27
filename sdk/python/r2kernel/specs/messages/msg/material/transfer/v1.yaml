@@ -1,0 +1,30 @@
+version: 1
+id: msg.material.transfer.v1
+kind: message_set
+description: Workpiece transfer between logical stations.
+messages:
+  TransferRequest:
+    description: Move one identified workpiece.
+    fields:
+    - name: material_id
+      type: string
+      description: Tracked item identifier.
+    - name: source
+      type: string
+      description: Logical station holding the workpiece.
+    - name: destination
+      type: string
+      description: Logical station to receive the workpiece.
+  TransferResult:
+    description: Confirmed location of the transferred workpiece.
+    fields:
+    - name: material_id
+      type: string
+    - name: location
+      type: string
+      description: Logical station identifier.
+  TransferProgress:
+    description: Current phase of an active transfer.
+    fields:
+    - name: phase
+      type: string

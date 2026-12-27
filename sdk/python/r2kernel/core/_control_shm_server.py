@@ -48,8 +48,7 @@ class ControlShmServerConnection:
         self._prepared_identity: tuple[str, str] | None = None
         self._closed = False
         self._request_deadline: float | None = None
-        self._budget.acquire_channel()
-        self._counters.increment("channels_created")
+        self.admitted = False
 
     def receive_request(
         self, local_socket: socket.socket, *,
@@ -95,6 +94,11 @@ class ControlShmServerConnection:
                     authenticate(deadline)
                 except socket.timeout as exc:
                     raise ControlShmProtocolError("manager proof exceeded the handler deadline") from exc
+            if not self.admitted:
+                # Only now, so that a silent or unproven peer cannot use up the channels.
+                self._budget.acquire_channel()
+                self.admitted = True
+                self._counters.increment("channels_created")
             self._check_request_deadline()
             if preparing and (self._request_region is not None or self._response_region is not None):
                 raise ControlShmProtocolError("handler preparation requires a fresh lane")
@@ -235,8 +239,9 @@ class ControlShmServerConnection:
             try:
                 self._drop_response_region()
             finally:
-                self._budget.release_channel()
-                self._counters.increment("channels_closed")
+                if self.admitted:
+                    self._budget.release_channel()
+                    self._counters.increment("channels_closed")
 
     def _validate_region_size(self, region_size: int) -> None:
         if region_size < self.policy.minimum_region_bytes or region_size > self.policy.maximum_region_bytes:

@@ -284,6 +284,8 @@ class _EventRegistrationMixin:
             payload[KW.PRIORITY] = int(priority)
         if mode == "event":
             payload[KW.QUEUE_DEPTH] = int(requested_queue_depth)
+        with self._startup_barrier_cv:
+            known_locks = dict(self._publish_locks.get(str(topic)) or {})
         response = self._exchange_control_request(
             payload,
             timeout_s=self._startup_request_timeout_s,
@@ -315,10 +317,16 @@ class _EventRegistrationMixin:
             with self._startup_barrier_cv:
                 # Replaced handles are closed under the condition the publisher posts under.
                 previous = self._publish_locks.get(str(topic)) or {}
+                for subscriber, lock in previous.items():
+                    # Joined after the request: the reply does not name it, and Control does not repeat it.
+                    if subscriber not in locks and known_locks.get(subscriber) is not lock:
+                        locks[subscriber] = lock
                 self._publish_locks[str(topic)] = locks
                 for lock in previous.values():
                     if all(lock is not kept for kept in locks.values()):
                         self._lock_backend.close(lock)
+                for lock in locks.values():
+                    self._wake_new_subscriber(str(topic), lock)
                 if locks:
                     self._startup_barrier_cv.notify_all()
         self._publish_requests[str(topic)] = (subsystem, int(size), mode, priority, queue_depth)
@@ -512,6 +520,11 @@ class _EventRegistrationMixin:
             if locks:
                 for lock in locks.values():
                     self._lock_backend.release(lock)
+
+    def _wake_new_subscriber(self, topic: str, lock: LockHandle) -> None:
+        """An Event written since the subscriber read the slots did not wake it."""
+        if self._publish_topic_generations.get(topic, 0) > 0:
+            self._lock_backend.release(lock)
 
     def _has_publish_locks(self, topic: str) -> bool:
         return bool(self._publish_locks.get(str(topic)))

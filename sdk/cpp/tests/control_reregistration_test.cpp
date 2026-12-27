@@ -493,6 +493,7 @@ void publisher_continues_its_generation_when_control_keeps_the_slots() {
         }
     } cleanup {shm, lock, &reader, pool, lock_name};
     std::atomic<int> slot_index {2};
+    std::string current_lock = lock_name;  // Changed only while no request is open.
     r2kernel_test::FakeControl control;
     control.respond([&](const std::string& request) -> std::string {
         const auto cmd = command(request);
@@ -502,7 +503,7 @@ void publisher_continues_its_generation_when_control_keeps_the_slots() {
         if (cmd == "request_publish_slots")
             return "{\"res\":\"ok\",\"publish_slot_index\":" + std::to_string(slot_index.load())
                 + ",\"queue_depth\":4,\"entry_slot_count\":1,"
-                  "\"subscribers\":[{\"subscriber\":\"qa.cpp.reader\",\"lock_name\":\"" + lock_name + "\"}]}";
+                  "\"subscribers\":[{\"subscriber\":\"qa.cpp.reader\",\"lock_name\":\"" + current_lock + "\"}]}";
         return "{\"res\":\"ok\",\"ok\":true}";
     });
     r2kernel::core::ClientOptions client_options;
@@ -540,6 +541,25 @@ void publisher_continues_its_generation_when_control_keeps_the_slots() {
     require(after == std::vector<std::string>({"new-0", "new-1"}),
         "after a re-registration on kept slots the reader receives exactly the new Events, got "
             + std::to_string(after.size()));
+
+    // A new subscriber can have its lock before the publisher knows it. The
+    // Event in between arrives without another one, and once.
+    const std::string new_lock_name = lock_name + "-new";
+    R2KernelLockHandle* new_lock = nullptr;
+    require(r2kernel_lock_create(new_lock_name.c_str(), &new_lock) == 0, "new subscriber lock");
+    r2kernel_event_client_close(std::exchange(reader, nullptr));
+    require(r2kernel_event_client_create(pool.c_str(), kSlotSize, kSlotCount, &reader) == 0, "new reader");
+    require(r2kernel_event_client_subscribe_latest_ex(reader, publish.topic.c_str(), "qa.cpp.generation",
+                static_cast<std::size_t>(slot_index.load()), kDepth, 1, new_lock_name.c_str()) == 0, "new lock");
+    publish_one("new-2");
+    require(receive(200).empty(), "nobody announced the Event on the new lock");
+    current_lock = new_lock_name;
+    require(client.restore_event_registrations() == 1, "publication restored with the new lock");
+    const auto unannounced = receive(500);
+    r2kernel_lock_close(new_lock);
+    r2kernel_lock_unlink(new_lock_name.c_str());
+    require(unannounced == std::vector<std::string>({"new-2"}),
+        "the Event before the new lock arrives once, got " + std::to_string(unannounced.size()));
 
     // A changed allocation starts the new slots at generation 0.
     slot_index = 8;

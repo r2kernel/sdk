@@ -1,0 +1,10 @@
+kind: r2kernel.subsystem
+version: 1
+subsystem:
+  name: component.mobile
+  role: component
+platform:
+  catalog: mobile-catalog.yaml
+provides:
+  platform_executor:
+    contract: component.platform_executor.v1

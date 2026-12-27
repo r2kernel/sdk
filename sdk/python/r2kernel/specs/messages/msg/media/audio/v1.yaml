@@ -1,0 +1,157 @@
+version: 1
+id: msg.media.audio.v1
+kind: message_set
+description: Uncompressed audio blocks and the Control messages of microphones and speakers.
+imports:
+  msg.control: v1
+messages:
+  AudioFormat:
+    description: Format of uncompressed audio. One audio frame is one sample of every channel.
+    fields:
+    - name: sample_rate_hz
+      type: uint32
+      description: Audio frames per second.
+    - name: channel_count
+      type: uint32
+      description: At least one. The device configuration documents the order of the channels.
+    - name: sample_format
+      type: string
+      description: s16le, or f32le with values from -1 to 1. The channels are interleaved.
+  AudioBlock:
+    description: Consecutive audio frames in one format.
+    fields:
+    - name: format
+      type: AudioFormat
+    - name: first_frame_index
+      type: int64
+      description: Index of the first audio frame, counted from zero within the session or playback.
+    - name: frame_count
+      type: uint32
+      description: At least one.
+    - name: payload_bytes
+      type: bytes
+      description: Exactly frame_count audio frames.
+  MicrophoneCycleRequest:
+    description: >-
+      Requests the audio from next_frame_index on. Omit expected_session_id only
+      to discover the source session; without next_frame_index the source returns
+      its newest block.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: expected_session_id
+      type: string
+      optional: true
+      description: Source session last adopted by the client.
+    - name: next_frame_index
+      type: int64
+      optional: true
+      description: First audio frame in expected_session_id that the client does not have yet.
+    - name: max_frames
+      type: uint32
+      optional: true
+      description: Most audio frames the client takes in one response, at least 1. The provider may return fewer.
+  MicrophoneCycleResponse:
+    description: >-
+      Reports the current source session on every response. A changed session
+      returns resync_required without audio; the client adopts session_id and
+      restarts its cursor.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: session_id
+      type: string
+      description: New when the source process, its clock or its audio format changes.
+    - name: status
+      type: string
+      description: sample_available, no_new_sample, resync_required, or device_error.
+    - name: block
+      type: AudioBlock
+      optional: true
+      description: >-
+        Present only with sample_available. A first_frame_index after the
+        requested next_frame_index is a loss.
+    - name: source_time_ns
+      type: int64
+      optional: true
+      description: Capture time of the first audio frame on source_clock. Present with block.
+    - name: source_clock
+      type: string
+      optional: true
+      description: >-
+        device, simulation, or receive. Present with block. receive means that the
+        device gives no time and the gateway stamped the arrival.
+    - name: observed_at_sync_ns
+      type: int64
+      optional: true
+      description: >-
+        Capture time of the first audio frame in r2kernel_sync, only with a
+        verified mapping from source_clock. Never the receive time.
+    - name: detail
+      type: string
+      optional: true
+      description: Optional provider detail for a domain status.
+  SpeakerControlRequest:
+    description: >-
+      A command queues audio or stops the playback. A keep cycle carries neither
+      audio nor gain and lets the queued audio play on.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: action
+      type: string
+      description: play, stop, or continue_output. A keep cycle has continue_output, a command one of the others.
+    - name: playback_id
+      type: string
+      optional: true
+      description: >-
+        Chosen by the client and required with play. Another value than that of the
+        current playback drops the queued audio and starts a new one at audio frame zero.
+    - name: block
+      type: AudioBlock
+      optional: true
+      description: Required with play. It starts where the accepted audio of the playback ends.
+    - name: gain
+      type: float32
+      optional: true
+      description: >-
+        From 0, silent, to 1, the loudest that the device configuration allows. Only
+        with play. A playback starts with 1 and keeps its value while this is omitted.
+  SpeakerControlResponse:
+    description: What the device has accepted and played.
+    fields:
+    - name: cycle
+      type: msg.control/ControlCycle
+    - name: status
+      type: string
+      description: >-
+        applied, buffer_full, unsupported_format, rejected, or device_error. Only
+        applied accepts the block, and always as a whole.
+    - name: active
+      type: bool
+      description: >-
+        True while a playback runs. False before the first one, after a stop, and
+        after the update gap ended it.
+    - name: playback_id
+      type: string
+      optional: true
+      description: The current playback, or the last one when none runs. The counts belong to it.
+    - name: played_frames
+      type: int64
+      description: >-
+        Audio frames that the output device has taken, without the silence of a gap.
+        With queued_frames added, it is the index at which the next block has to start.
+    - name: queued_frames
+      type: uint32
+      description: Accepted audio frames that still wait. Zero when no playback runs.
+    - name: gap_count
+      type: uint32
+      description: How often a block arrived after the queue had run empty, so that a gap was heard.
+    - name: supported_format
+      type: AudioFormat
+      optional: true
+      description: With unsupported_format, a format that the device takes.
+    - name: detail
+      type: string
+      optional: true
+      description: Optional provider detail for a domain status.

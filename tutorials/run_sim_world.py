@@ -12,13 +12,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def launch(label: str, command: list[str], env: dict[str, str], *, cwd: Path | None = None) -> subprocess.Popen:
+def launch(
+    processes: list[tuple[str, subprocess.Popen]], label: str, command: list[str], env: dict[str, str], *,
+    cwd: Path | None = None,
+) -> None:
     print(f"[robot-cleaner] start {label}: {' '.join(command)}", flush=True)
     proc = subprocess.Popen(command, cwd=cwd or ROOT.parents[1], env=env)
+    processes.append((label, proc))  # Now, so that a stop during the wait below ends it too.
     time.sleep(0.35)
     if proc.poll() is not None:
         raise RuntimeError(f"{label} exited early with code {proc.returncode}")
-    return proc
 
 
 def terminate_all(processes: list[tuple[str, subprocess.Popen]]) -> None:
@@ -59,6 +62,8 @@ def main() -> int:
 
     env = os.environ.copy()
     env.setdefault("PYTHONUNBUFFERED", "1")
+    # `kill` stops the world like Ctrl-C. Otherwise its two programs keep their ports.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     processes: list[tuple[str, subprocess.Popen]] = []
 
     try:
@@ -73,17 +78,7 @@ def main() -> int:
         ]
         if args.gnss_fixture is not None:
             simulator_command.extend(("--gnss-fixture", args.gnss_fixture))
-        processes.append(
-            (
-                "simulator",
-                launch(
-                    "simulator",
-                    simulator_command,
-                    env,
-                    cwd=ROOT,
-                ),
-            )
-        )
+        launch(processes, "simulator", simulator_command, env, cwd=ROOT)
 
         if not args.no_frontend:
             frontend = ROOT / "frontend"
@@ -100,7 +95,7 @@ def main() -> int:
                 command = [args.python, "-m", "http.server", str(args.frontend_port), "--bind", args.host]
                 display_host = "<runtime-host>" if args.host in {"0.0.0.0", "::"} else args.host
                 print("[robot-cleaner] no Control relay on a non-default bind; use loopback and SSH forwarding", flush=True)
-            processes.append(("frontend", launch("frontend", command, env, cwd=frontend)))
+            launch(processes, "frontend", command, env, cwd=frontend)
             open_url = f"http://{display_host}:{args.frontend_port}/"
             print(f"[robot-cleaner] open {open_url}", flush=True)
             print("[robot-cleaner] start robot subsystem packages from another terminal", flush=True)
