@@ -74,7 +74,8 @@ class GenericCodecSingleConversionTest(unittest.TestCase):
         codec = RustMessageCodec()
         counting = _CountingLibrary(codec._lib)
         codec._lib = counting
-        codec._generic_output()  # binds the ABI once for this thread; not a conversion
+        with codec._generic_output():  # binds the ABI once for this thread; not a conversion
+            pass
         counting.names.clear()
         axes = 1500  # decoded JSON is far larger than the old 4096-byte first attempt
         payload = {

@@ -93,7 +93,7 @@ int main() {
         const std::string short_topic = "growth/small";
         const std::vector<ScriptedEvent> script = {
             {big_topic, "publisher", std::vector<std::uint8_t>(5000, 0x11)},     // payload too large: grows payload_buf
-            {big_topic, "publisher", std::vector<std::uint8_t>(5000, 0x22)},     // fits the grown loop buffer
+            {big_topic, "publisher_b", std::vector<std::uint8_t>(5000, 0x22)},     // fits the grown loop buffer
             {long_topic, "publisher", std::vector<std::uint8_t>(64, 0x33)},      // topic too long: retry name buffer 300
             {long_topic_2, "publisher", std::vector<std::uint8_t>(64, 0x44)},    // reuses the 300-byte retry buffer
             {short_topic, "publisher", std::vector<std::uint8_t>(64, 0x55)},
@@ -103,6 +103,7 @@ int main() {
             queue.assign(script.begin(), script.end());
         }
         std::vector<std::pair<std::string, std::vector<std::uint8_t>>> delivered;
+        std::vector<std::string> publishers;
         std::mutex delivered_mutex;
         {
             r2kernel::core::ClientOptions options;
@@ -117,6 +118,10 @@ int main() {
                     std::lock_guard<std::mutex> guard(delivered_mutex);
                     delivered.emplace_back(topic, data);
                 };
+                spec.metadata_callback = [&publishers, &delivered_mutex](const auto&, const r2kernel::wrapper::EventTimingMetadata& event) {
+                    std::lock_guard<std::mutex> guard(delivered_mutex);
+                    publishers.push_back(event.publisher);
+                };
                 require(client.register_event_subscribe(spec), "subscription registration");
             }
             client.start_event_transport();
@@ -130,6 +135,8 @@ int main() {
 
         require(drained, "the scripted Events were not all received");
         require(delivered.size() == script.size(), "every Event must be delivered once, got " + std::to_string(delivered.size()));
+        require(publishers == std::vector<std::string>({"publisher", "publisher_b", "publisher", "publisher", "publisher"}),
+                "every Event must name its publisher");
         for (std::size_t index = 0; index < script.size(); ++index)
             require(delivered[index].first == script[index].topic && delivered[index].second == script[index].payload,
                 "Event " + std::to_string(index) + " was not delivered intact and in order");

@@ -211,7 +211,8 @@ void receive_oversized_event(R2KernelEventClient* client, std::mutex& mutex,
     const r2kernel::wrapper::EventPayload payload(payload_buffer.begin(),
         payload_buffer.begin() + static_cast<std::ptrdiff_t>(payload_len));
     if (metadata_callback) {
-        metadata_callback(payload, r2kernel::wrapper::EventTimingMetadata {timestamp, published_at_sync_ns, received_at_sync_ns});
+        metadata_callback(payload, r2kernel::wrapper::EventTimingMetadata {timestamp, published_at_sync_ns, received_at_sync_ns,
+            std::string(reinterpret_cast<const char*>(names.publisher.data()), publisher_len)});
     }
     if (callback) callback(payload, timestamp);
 }

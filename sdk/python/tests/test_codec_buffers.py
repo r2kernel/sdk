@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+from contextlib import nullcontext
 import json
 import unittest
 
@@ -120,7 +121,7 @@ def _codec_with_fake_library() -> RustMessageCodec:
     codec = RustMessageCodec.__new__(RustMessageCodec)
     codec._lib = _FakeCodecLibrary()
     output = _FakeCodecOutput()
-    codec._generic_output = lambda: output
+    codec._generic_output = lambda: nullcontext(output)
     return codec
 
 

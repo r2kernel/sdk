@@ -142,6 +142,10 @@ class RustMessageCodec:
             "r2kernel_codec_encode_message_json_into", str(message_ref), encoded_json, "Rust message encode"
         )
 
+    def encode_json_message(self, message_ref: str, value: Any) -> bytes:
+        """Encode a value that came as JSON, where bytes are hex text."""
+        return self.encode_message(message_ref, value)
+
     def decode_message(self, message_ref: str, payload: bytes) -> dict[str, Any]:
         if str(message_ref).strip().lower() == "bytes":
             if not payload:
@@ -168,19 +172,17 @@ class RustMessageCodec:
 
     def _convert_generic(self, function_name: str, message_ref: str, data: bytes, operation: str) -> bytes:
         """One native generic conversion into this thread's codec output; the result is copied out."""
-        output = self._generic_output()
-        function = getattr(self._lib, function_name)
-        rc = function(message_ref.encode("utf-8"), data, len(data), output.handle)
-        if rc != 0:
-            raise RuntimeError(f"{operation} failed rc={rc}")
-        return output.byte_result()
+        with self._generic_output() as output:
+            function = getattr(self._lib, function_name)
+            rc = function(message_ref.encode("utf-8"), data, len(data), output.handle)
+            if rc != 0:
+                raise RuntimeError(f"{operation} failed rc={rc}")
+            return output.byte_result()
 
     def _generic_output(self):
-        local = self._generic_local
-        output = getattr(local, "output", None)
-        if output is None:
-            output = local.output = _generic_codec_output(self._lib)
-        return output
+        from .prepared_codec import _BorrowedWorkspace
+
+        return _BorrowedWorkspace(_generic_codec_output, self._lib, self._generic_local.__dict__)
 
     def encode_timing_request_wire(
         self,

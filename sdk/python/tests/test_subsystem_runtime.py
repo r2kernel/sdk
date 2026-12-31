@@ -111,7 +111,7 @@ def _runtime_with_owner(owner) -> SubsystemRuntime:
 
 
 class SubsystemRuntimeControlTests(unittest.TestCase):
-    def test_platform_heartbeat_reuses_declarations_only_within_a_prepared_generation(self):
+    def test_a_heartbeat_reuses_the_declarations_within_a_prepared_generation(self):
         from r2kernel.manifest import subsystem_manifest_status_payload
 
         owner = _PropertyBindingsOwner({"service": BindingReference("server", "service")})
@@ -119,9 +119,8 @@ class SubsystemRuntimeControlTests(unittest.TestCase):
         runtime._codec_lifecycle = CodecLifecycle(runtime)
         runtime._codec_lifecycle.generation = 1
         owner.subsystem_manifest.requires["service"] = InterfaceDeclaration(
-            name="service", contract="api.platform.v1", actions={"required": (), "optional": ()},
+            name="service", contract="component.gripper.motion.v1",
         )
-        runtime._codec_lifecycle.contract_codecs = {"api.platform.v1": {}}
         owner.spatial_status_payload = lambda: {"revision": 1}
         with patch("r2kernel.core.subsystem_runtime.subsystem_manifest_status_payload",
                    wraps=subsystem_manifest_status_payload) as build:
@@ -137,10 +136,25 @@ class SubsystemRuntimeControlTests(unittest.TestCase):
             runtime._codec_lifecycle.generation += 1
             runtime._manifest_status_payload()
             self.assertEqual(build.call_count, 3)
-            runtime._codec_lifecycle.contract_codecs.clear()
-            runtime._manifest_status_payload()
-            runtime._manifest_status_payload()
-            self.assertEqual(build.call_count, 5)
+
+    def test_a_heartbeat_does_not_read_contract_files_again(self):
+        from r2kernel.manifest import _contracts
+
+        # Without a binding, too: such a subsystem can wait for a long time.
+        for bindings in ({"service": BindingReference("server", "service")}, {}):
+            with self.subTest(bindings=bindings):
+                owner = _PropertyBindingsOwner(bindings)
+                owner.subsystem_manifest.requires["service"] = InterfaceDeclaration(
+                    name="service", contract="component.gripper.motion.v1", required=True,
+                )
+                runtime = _runtime_with_owner(owner)
+                with patch.object(_contracts, "load_component_spec", wraps=_contracts.load_component_spec) as read:
+                    first = runtime._manifest_status_payload()
+                    self.assertEqual(read.call_count, 1)
+                    self.assertIn("operations", first["interfaces"]["requires"]["service"]["endpoints"])
+                    self.assertEqual(runtime._manifest_status_payload(), first)
+                    self.assertEqual(read.call_count, 1)
+                self.assertEqual("binding_errors" in first, not bindings)
 
     def test_manifest_status_accepts_read_only_launch_bindings_property_and_snapshots_it(self) -> None:
         source_bindings = {"service": BindingReference("server", "service")}

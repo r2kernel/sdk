@@ -227,6 +227,7 @@ std::string Subsystem::codec_metadata_json() const {
 }
 
 struct Subsystem::OperationRecord {
+    std::string sender;
     std::optional<ProtocolHostAuthority> host_authority;
     std::string operation_id;
     std::string operation;

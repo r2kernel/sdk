@@ -41,6 +41,7 @@ struct Scene {
         require(r2kernel_shm_create(pool.c_str(), 4096, 4, &shm) == 0, "shared-memory pool");
         control.respond([this, channels](const std::string& request) -> std::string {
             const auto command = reply_field(request, "cmd");
+            { std::lock_guard<std::mutex> guard(mutex); requests += request; }
             if (command == "register_control_handler") {
                 std::lock_guard<std::mutex> guard(mutex);
                 handler = reply_field(request, "endpoint");
@@ -66,6 +67,7 @@ struct Scene {
         r2kernel_shm_close(shm); r2kernel_shm_unlink(pool.c_str());
     }
     static ClientOptions options() { ClientOptions options; options.subsystem_name = "endpoints_test"; return options; }
+    bool requested(const std::string& text) { std::lock_guard<std::mutex> guard(mutex); return requests.find(text) != std::string::npos; }
     std::string handler_endpoint() { std::lock_guard<std::mutex> guard(mutex); return handler; }
 
     const std::string suffix = std::to_string(::getpid()) + "-" + std::to_string(Clock::now().time_since_epoch().count() % 1000000);
@@ -77,6 +79,7 @@ struct Scene {
     r2kernel_test::FakeControl control;
     std::mutex mutex;
     std::string handler;
+    std::string requests;
 };
 
 // ---- Control handler endpoint ----
@@ -148,12 +151,13 @@ void silent_connections_take_no_lane() {
 
 // ---- Event endpoint ----
 
-std::string deliver_request(const std::string& topic, std::int64_t timestamp) {
+std::string deliver_request(const std::string& topic, std::int64_t timestamp, const std::string& publisher) {
     std::string request;
     append_event_inline_header(request, kEventInlineKindDeliverReq);
     append_string(request, topic); append_i64(request, timestamp); append_i64(request, timestamp + 1);
     const std::uint8_t payload = 'x';
     append_bytes(request, &payload, 1);
+    if (!publisher.empty()) append_string(request, publisher); // A Control before 1.2.0 ends with the payload.
     std::string frame;
     append_u32(frame, static_cast<std::uint32_t>(request.size()));
     return frame + request;
@@ -165,8 +169,8 @@ class Deliverer {
 public:
     explicit Deliverer(std::string endpoint) : endpoint_(std::move(endpoint)) {}
     ~Deliverer() { if (socket_ >= 0) ::close(socket_); }
-    bool deliver(const std::string& topic, std::int64_t timestamp) {
-        const auto request = deliver_request(topic, timestamp);
+    bool deliver(const std::string& topic, std::int64_t timestamp, const std::string& publisher = "robot.base") {
+        const auto request = deliver_request(topic, timestamp, publisher);
         for (int attempt = 0; attempt < 2; ++attempt) {
             if (socket_ < 0) {
                 socket_ = connect_to(endpoint_);
@@ -218,6 +222,26 @@ void a_slow_callback_gets_every_event_once() {
     require(received == std::vector<std::int64_t>({1, 3, 4}), "an Event ran more than once or out of order");
 }
 
+void an_inline_event_names_its_publisher() {
+    Scene scene;
+    R2KernelClient client(Scene::options());
+    std::vector<std::string> publishers;
+    r2kernel::wrapper::EventSubscribeSpec spec;
+    spec.topic = "named"; spec.size = 64;
+    spec.metadata_callback = [&](const auto&, const r2kernel::wrapper::EventTimingMetadata& event) {
+        publishers.push_back(event.publisher + "@" + std::to_string(event.observed_at_sync_ns));
+    };
+    require(client.register_event_subscribe(spec), "subscription");
+    require(scene.requested("\"event_inline_publisher\":true"), "Control does not know that the SDK takes the publisher");
+    client.start_event_transport();
+    Deliverer control("/tmp/r2kernel-event-handler-endpoints_test-" + std::to_string(::getpid()) + ".sock");
+    require(control.deliver("named", 1, "robot.base_a") && control.deliver("named", 2, "robot.base_b") &&
+            control.deliver("named", 3, ""), "an Event was not accepted");
+    client.stop_event_transport();
+    require(publishers == std::vector<std::string>({"robot.base_a@1", "robot.base_b@2", "stamped_stream_runtime@3"}),
+            "wrong publishers");
+}
+
 // Control ends while this process publishes to another host.
 void a_closed_control_does_not_end_the_publisher() {
     Scene scene;
@@ -266,6 +290,7 @@ int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> checks = {
         {"lanes", endpoints::silent_connections_take_no_lane},
         {"events", endpoints::a_slow_callback_gets_every_event_once},
+        {"names", endpoints::an_inline_event_names_its_publisher},
         {"publisher", endpoints::a_closed_control_does_not_end_the_publisher},
     };
     try {

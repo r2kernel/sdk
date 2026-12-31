@@ -11,6 +11,59 @@ fn lane(fixture: &Fixture) -> &Channel {
     &fixture.client.production_channels["target"]["topic"]
 }
 
+fn refuse_preparation(peer: &mut Peer, error: &str) {
+    let request = receive(&mut peer.stream, &peer.metrics).unwrap().unwrap();
+    require_header(&request.payload, KIND_PREPARE_REQ).unwrap();
+    let mut response = Vec::new();
+    append_header(&mut response, KIND_PREPARE_RESP);
+    append_u8(&mut response, 0);
+    append_string(&mut response, error);
+    append_u8(&mut response, 0);
+    send(&mut peer.stream, &response, None, &peer.metrics).unwrap();
+    assert!(receive(&mut peer.stream, &peer.metrics).unwrap().is_none());
+}
+
+/// The new lane does not wait for the connection of the late exchange. Only a
+/// Control that refuses it, as before 1.2.0, is asked again after it closed that one.
+#[test]
+fn a_late_lane_is_prepared_while_its_old_connection_is_open() {
+    if development_peer_fixture_child() { return; }
+    for refused in [false, true] {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listener.try_clone().unwrap();
+        let metrics = Arc::clone(&fixture.metrics);
+        let peer = thread::spawn(move || {
+            let mut first = Peer::accept(&listener, Arc::clone(&metrics));
+            first.prepare();
+            // The thread of this connection does not run: no answer, no close.
+            let request = receive(&mut first.stream, &first.metrics).unwrap().unwrap();
+            require_header(&request.payload, KIND_TRANSACT_REQ).unwrap();
+            let mut second = Peer::accept(&listener, Arc::clone(&metrics));
+            let open = if refused {
+                refuse_preparation(&mut second, "already attached to another live caller connection");
+                thread::sleep(Duration::from_millis(30));
+                drop(first);
+                second = Peer::accept(&listener, metrics);
+                None
+            } else {
+                Some(first)
+            };
+            assert_eq!(second.prepare(), (8, 8));
+            assert_eq!(second.exchange_payload(1, b"reply"), b"after");
+            second.release(1, "").unwrap();
+            drop(open);
+        });
+        fixture.client.prepare_control("target", "topic", 8, 8, 1000, false).unwrap();
+        assert!(fixture.client.transact("target", "topic", b"late", 1, 1.0, 10.0, None).is_err());
+        assert!(lane(&fixture).failure.is_none(), "{:?}", lane(&fixture).failure);
+        let next = fixture.client.transact("target", "topic", b"after", 2, 1.0, 1000.0, None);
+        assert_eq!(next.unwrap().payload, b"reply");
+        assert_eq!(counter(&fixture, "prepared_lane_recoveries"), 1);
+        assert_eq!(counter(&fixture, "prepared_lane_recovery_failures"), 0);
+        peer.join().unwrap();
+    }
+}
+
 #[test]
 fn late_exchange_reprepares_lane_with_its_original_contract() {
     if development_peer_fixture_child() { return; }
@@ -141,16 +194,10 @@ fn failed_re_preparation_keeps_the_tombstone() {
         first.answer_payload(1, b"late", Duration::from_millis(60));
         assert!(receive(&mut first.stream, &first.metrics).unwrap().is_none());
         drop(first);
-        let mut second = Peer::accept(&listener, metrics);
-        let request = receive(&mut second.stream, &second.metrics).unwrap().unwrap();
-        require_header(&request.payload, KIND_PREPARE_REQ).unwrap();
-        let mut response = Vec::new();
-        append_header(&mut response, KIND_PREPARE_RESP);
-        append_u8(&mut response, 0);
-        append_string(&mut response, "provider unavailable");
-        append_u8(&mut response, 0);
-        send(&mut second.stream, &response, None, &second.metrics).unwrap();
-        assert!(receive(&mut second.stream, &second.metrics).unwrap().is_none());
+        // The old connection was open at the first attempt, so there is a second one, not more.
+        for _ in 0..2 {
+            refuse_preparation(&mut Peer::accept(&listener, Arc::clone(&metrics)), "provider unavailable");
+        }
     });
     fixture.client.prepare_control("target", "topic", 8, 8, 1000, false).unwrap();
     assert!(fixture.client.transact("target", "topic", b"late", 1, 1.0, 10.0, None).is_err());

@@ -280,10 +280,12 @@ class ControlShmChannel:
                 if self._can_reuse_after_unpublished_deadline(exc, deadline, wire_attempted):
                     self._unpublished_timeout_error_id = id(exc)
                 else:
-                    # Late, or Control closed the lane: end of stream, or a send
-                    # or receive that failed with EPIPE or ECONNRESET.
-                    if wire_attempted and self._prepared_capacities is not None and isinstance(
-                        exc, (socket.timeout, EOFError, BrokenPipeError, ConnectionResetError)
+                    # Late, also in the middle of a frame, or Control closed the
+                    # lane: end of stream, or a send or receive that failed with
+                    # EPIPE or ECONNRESET.
+                    if wire_attempted and self._prepared_capacities is not None and (
+                        isinstance(exc, (socket.timeout, EOFError, BrokenPipeError, ConnectionResetError))
+                        or isinstance(exc.__cause__, socket.timeout)
                     ):
                         self._retire_socket_locked(exc)
                     self._close_locked()
@@ -632,20 +634,18 @@ class ControlShmChannel:
             raise first_error
 
 
-def await_control_shm_peer_close(local_socket: socket.socket, deadline: float) -> None:
-    """Discard late frames (their descriptors close with them) until Control closes the lane."""
+def control_shm_peer_closed_by(local_socket: socket.socket, deadline: float) -> bool:
+    """Discard late frames (their descriptors close with them); whether Control closed the lane by ``deadline``."""
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise socket.timeout("Control did not close the failed lane before the recovery deadline")
-        local_socket.settimeout(remaining)
+        local_socket.settimeout(max(0.0, deadline - time.monotonic()))
         try:
             if not local_socket.recv(256):
-                return
+                return True
         except ConnectionResetError:
-            return
-        except socket.timeout:
-            continue
+            return True
+        except (BlockingIOError, socket.timeout):
+            if time.monotonic() >= deadline:
+                return False
 
 
 class ControlShmChannelRegistry:

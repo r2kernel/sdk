@@ -45,6 +45,11 @@ pub mod diagnostics {
         pub mod v1;
     }
 }
+pub mod end_effector {
+    pub mod gripper {
+        pub mod v1;
+    }
+}
 pub mod io {
     pub mod analog {
         pub mod timed_output {
@@ -61,6 +66,9 @@ pub mod io {
     }
 }
 pub mod localization {
+    pub mod initialization {
+        pub mod v1;
+    }
     pub mod v1;
 }
 pub mod locomotion {

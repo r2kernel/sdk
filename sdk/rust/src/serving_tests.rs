@@ -165,7 +165,8 @@ fn the_timing_rule_is_applied_before_the_handler() {
                 Ok(request)
             })?;
             ctx.register_operation_with(&format!("operation_{}", rule.as_str()), rule,
-                move |_: &OperationCall<_, Int32Value>, request: Int32Value| {
+                move |call: &OperationCall<_, Int32Value>, request: Int32Value| {
+                    assert_eq!(call.source_subsystem(), "component.caller");
                     started.fetch_add(1, Ordering::SeqCst);
                     Ok(request)
                 })?;

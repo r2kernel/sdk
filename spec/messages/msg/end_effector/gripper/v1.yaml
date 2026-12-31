@@ -1,0 +1,134 @@
+version: 1
+id: msg.end_effector.gripper.v1
+kind: message_set
+description: >-
+  Width and force of a gripper with fingers. A width is the free distance
+  between the fingers. A force is the force of one finger on the object, as a
+  force sensor between the fingers shows it, and not the sum of the fingers. A
+  value that the provider does not know is absent.
+messages:
+  MoveGripperGoal:
+    fields:
+    - name: width_m
+      type: float64
+    - name: speed_mps
+      type: float64
+      optional: true
+      description: "Absent: the default of the provider."
+  GraspGoal:
+    fields:
+    - name: width_m
+      type: float64
+      optional: true
+      description: >-
+        Expected width of the object. Absent when it is not known; every width
+        above the closed gripper then counts as held.
+    - name: tolerance_inner_m
+      type: float64
+      optional: true
+      description: >-
+        How much narrower than width_m still counts as held. Only together with
+        width_m. Absent: the default of the provider.
+    - name: tolerance_outer_m
+      type: float64
+      optional: true
+      description: >-
+        How much wider than width_m still counts as held. Only together with
+        width_m. Absent: the default of the provider.
+    - name: speed_mps
+      type: float64
+      optional: true
+      description: "Absent: the default of the provider."
+    - name: force_n
+      type: float64
+      optional: true
+      description: >-
+        Largest force of one finger on the object. Absent: the default of the
+        provider.
+  GripperMotionFeedback:
+    fields:
+    - name: width_m
+      type: float64
+      optional: true
+    - name: force_n
+      type: float64
+      optional: true
+  GripperMotionResult:
+    fields:
+    - name: outcome
+      type: string
+      description: >-
+        reached or held when the Operation succeeded. Otherwise missed, blocked,
+        stopped, preempted, canceled, fault, or refused. Treat an unknown value
+        as not reached and not held.
+    - name: code
+      type: string
+      description: >-
+        The reason when refused: invalid_argument, out_of_range,
+        force_not_supported, drive_off, not_ready, fault, or busy. The fault of
+        the provider when the outcome is fault. Empty otherwise.
+    - name: detail
+      type: string
+      optional: true
+      description: Text for a person.
+    - name: width_m
+      type: float64
+      optional: true
+      description: Width at the end.
+    - name: force_n
+      type: float64
+      optional: true
+      description: Force at the end.
+    - name: object_held
+      type: bool
+      optional: true
+      description: Absent when the provider cannot tell.
+  GripperMotionState:
+    description: One reading of the gripper.
+    fields:
+    - name: state
+      type: string
+      description: >-
+        idle, moving, holding, fault, or not_ready. holding ends when the object
+        is gone. not_ready is also the state while the drive is off. Treat an
+        unknown value as not_ready.
+    - name: width_m
+      type: float64
+      optional: true
+    - name: force_n
+      type: float64
+      optional: true
+    - name: force_source
+      type: string
+      optional: true
+      description: >-
+        measured by a force sensor, or estimated, for example from the motor
+        current. Present together with force_n.
+    - name: object_held
+      type: bool
+      optional: true
+      description: Absent when the provider cannot tell. Absent is not false.
+    - name: fault_code
+      type: string
+      optional: true
+      description: Present only in state fault.
+  GripperLimits:
+    fields:
+    - name: min_width_m
+      type: float64
+    - name: max_width_m
+      type: float64
+    - name: min_speed_mps
+      type: float64
+      optional: true
+      description: "Absent: every speed above 0."
+    - name: max_speed_mps
+      type: float64
+    - name: min_force_n
+      type: float64
+      optional: true
+      description: Present only together with max_force_n.
+    - name: max_force_n
+      type: float64
+      optional: true
+      description: Absent when the provider cannot limit the force.

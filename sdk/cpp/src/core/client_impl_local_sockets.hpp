@@ -320,11 +320,13 @@
         const auto timestamp_ns = read_i64_binary(request, pos);
         const auto published_at_sync_ns = read_i64_binary(request, pos);
         auto payload = read_bytes_binary(request, pos);
-        if (!topic || !timestamp_ns || !published_at_sync_ns || !payload || pos != request.size()) {
+        // A Control before 1.2.0 does not send the publisher of the Event.
+        const auto publisher = pos == request.size() ? std::string("stamped_stream_runtime") : read_string_binary(request, pos);
+        if (!topic || !timestamp_ns || !published_at_sync_ns || !payload || !publisher || pos != request.size()) {
             return std::nullopt;
         }
 
-        InlineEvent event{std::move(*payload), {*timestamp_ns, *published_at_sync_ns, now_ns()}, {}, {}};
+        InlineEvent event{std::move(*payload), {*timestamp_ns, *published_at_sync_ns, now_ns(), *publisher}, {}, {}};
         {
             std::lock_guard<std::mutex> guard(mutex);
             const auto it = subscribe_specs.find(*topic);

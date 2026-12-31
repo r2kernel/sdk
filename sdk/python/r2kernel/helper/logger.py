@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import datetime
 import os
 import queue
@@ -87,9 +88,10 @@ def _compose_log_line(subject: str, message: str) -> str:
 class _OwnedQueueHandler(QueueHandler):
     """Stop accepting records before the owning listener is drained and stopped."""
 
-    def __init__(self, record_queue: queue.Queue) -> None:
+    def __init__(self, record_queue: queue.SimpleQueue) -> None:
         super().__init__(record_queue)
-        self._enqueue_lock = threading.Lock()
+        # Reentrant, and the queue is, too: a signal handler can log on the thread that it interrupted here.
+        self._enqueue_lock = threading.RLock()
         self._accepting = True
 
     def enqueue(self, record) -> None:
@@ -135,12 +137,13 @@ class Logger:
         # Per-thread record of the last warning or error, as the C++ SDK keeps it: a lifecycle hook reports
         # only what its own thread logged, never another thread's problem.
         self._problems = threading.local()
-        self._queue: queue.Queue = queue.Queue(-1)
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._handlers = []
         self._listener: QueueListener | None = None
         self._queue_handler: _OwnedQueueHandler | None = None
         self._close_lock = threading.RLock()
         self._closed = False
+        self._console_waiting: collections.deque[str] = collections.deque(maxlen=1000)
 
         self._setup_handlers()
 
@@ -199,10 +202,28 @@ class Logger:
             if self._closed:
                 return
             if self._use_console:
-                sys.stdout.write(full + "\n")
-                sys.stdout.flush()
-
+                self._write_console(full + "\n")
             self._logger.log(lvl, full, **logging_kwargs)
+
+    def _write_console(self, line: str) -> None:
+        """Writes the line. Python refuses a write of a signal handler inside the write that it
+        interrupted: that one brings the line, or the next line when it was a `print` of the program."""
+        waiting = self._console_waiting
+        waiting.append(line)
+        while True:
+            try:
+                line = waiting.popleft()  # Before the write: a line that cannot be written must not come again.
+            except IndexError:  # No look before it: a handler can take the last line in between.
+                return
+            try:
+                try:
+                    sys.stdout.write(line)
+                except UnicodeEncodeError:  # SDK threads log errors, too: this must not end them.
+                    sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
+                sys.stdout.flush()
+            except RuntimeError:
+                waiting.appendleft(line)
+                return
 
     def debug(self, *args: Any, **kwargs: Any):
         if self._level <= _LEVEL_MAP["DEBUG"]:

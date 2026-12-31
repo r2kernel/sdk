@@ -54,6 +54,12 @@ samples! {
     crate::msg::core::spatial::v1::Inertia { ixx: "ixx", iyy: "iyy", izz: "izz", ixy: "ixy", ixz: "ixz", iyz: "iyz" }
     crate::msg::diagnostics::health::v1::HealthStatus { state: "state", summary: "summary", fault_codes: "fault_codes", detail: "detail" }
     crate::msg::diagnostics::health::v1::ClearFaultRequest { fault_code: "fault_code" }
+    crate::msg::end_effector::gripper::v1::MoveGripperGoal { width_m: "width_m", speed_mps: "speed_mps" }
+    crate::msg::end_effector::gripper::v1::GraspGoal { width_m: "width_m", tolerance_inner_m: "tolerance_inner_m", tolerance_outer_m: "tolerance_outer_m", speed_mps: "speed_mps", force_n: "force_n" }
+    crate::msg::end_effector::gripper::v1::GripperMotionFeedback { width_m: "width_m", force_n: "force_n" }
+    crate::msg::end_effector::gripper::v1::GripperMotionResult { outcome: "outcome", code: "code", detail: "detail", width_m: "width_m", force_n: "force_n", object_held: "object_held" }
+    crate::msg::end_effector::gripper::v1::GripperMotionState { state: "state", width_m: "width_m", force_n: "force_n", force_source: "force_source", object_held: "object_held", fault_code: "fault_code" }
+    crate::msg::end_effector::gripper::v1::GripperLimits { min_width_m: "min_width_m", max_width_m: "max_width_m", min_speed_mps: "min_speed_mps", max_speed_mps: "max_speed_mps", min_force_n: "min_force_n", max_force_n: "max_force_n" }
     crate::msg::io::analog::timed_output::v1::AnalogTimedOutputControlRequest { cycle: "cycle", output: "output" }
     crate::msg::io::analog::timed_output::v1::AnalogTimedOutputControlResponse { cycle: "cycle", status: "status", channel_index: "channel_index", observed_value: "observed_value", detail: "detail" }
     crate::msg::io::digital::timed_output::v1::TimedOutputControlRequest { cycle: "cycle", output: "output" }
@@ -63,6 +69,10 @@ samples! {
     crate::msg::io::input::v1::DigitalInputState { channel_index: "channel_index", value: "value", change_count: "change_count" }
     crate::msg::io::input::v1::AnalogInputState { channel_index: "channel_index", value: "value", unit: "unit" }
     crate::msg::io::input::v1::IoInputSample { sample_id: "sample_id", source_time_ns: "source_time_ns", source_clock: "source_clock", observed_at_sync_ns: "observed_at_sync_ns", digital: "digital", analog: "analog" }
+    crate::msg::localization::initialization::v1::InitializePoseGoal { frame_id: "frame_id", pose: "pose", covariance: "covariance", timeout_ms: "timeout_ms" }
+    crate::msg::localization::initialization::v1::InitializePoseFeedback { state: "state", elapsed_ms: "elapsed_ms" }
+    crate::msg::localization::initialization::v1::InitializePoseResult { outcome: "outcome", code: "code", detail: "detail", applied: "applied", pose: "pose" }
+    crate::msg::localization::initialization::v1::InitializationState { state: "state", frame_id: "frame_id", pose: "pose", map_id: "map_id", fault_code: "fault_code" }
     crate::msg::localization::v1::PoseEstimate { frame_id: "frame_id", pose: "pose", covariance: "covariance", quality: "quality", source: "source" }
     crate::msg::localization::v1::LocalizationStatus { state: "state", quality: "quality", map_id: "map_id" }
     crate::msg::locomotion::legged::v1::ContactState { contact_id: "contact_id", active: "active", contact_force: "contact_force", contact_pose: "contact_pose" }

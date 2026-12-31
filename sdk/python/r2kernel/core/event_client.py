@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from operator import itemgetter
 from typing import Any, Callable
 
 from .topic_buffer import TopicBufferPool, SEQ_READY
@@ -32,9 +33,13 @@ _RUST_RECV_STOP_MARGIN_S = 0.5
 
 @dataclass(frozen=True)
 class EventTimingMetadata:
+    """The times of one Event, and the subsystem that published it."""
+
     observed_at_sync_ns: int
     published_at_sync_ns: int
     received_at_sync_ns: int
+    # The name that binding_target() returns for this subsystem.
+    publisher: str = ""
 
 
 class EventClient(_EventRegistrationMixin):
@@ -92,6 +97,10 @@ class EventClient(_EventRegistrationMixin):
         # Publish state
         self._publish_topic_generations: dict[str, int] = {}
         self._publish_locks: dict[str, dict[str, LockHandle]] = {}
+        # One Event of a topic at a time: two threads would write the same slot with the same generation.
+        self._publish_order: dict[str, threading.RLock] = {}
+        # Topics whose Event is just being written, with the Events of signal handlers during it.
+        self._publish_running: dict[str, list[tuple[int, bytes, int, int]]] = {}
         env_startup_barrier_ms = os.getenv("R2KERNEL_EVENT_STARTUP_BARRIER_MS")
         self._startup_barrier_env_override = env_startup_barrier_ms is not None
         self._startup_barrier_ms = (
@@ -107,7 +116,6 @@ class EventClient(_EventRegistrationMixin):
         # The last Event of each slot. The slots are read again after a new lock
         # and while Control empties them; an Event is still handled once.
         self._subscribe_seen: dict[tuple[str, str], dict[int, tuple[int, int, int]]] = {}
-        self._rust_last_event_ts: dict[tuple[str, str], int] = {}
         self._topic_handlers: dict[str, Callable[[bytes, int], None]] = {}
         self._lifecycle_transition_handler: Callable[[dict[str, Any]], None] | None = None
         self._platform_release_handler: Callable[[dict[str, Any]], None] | None = None
@@ -257,19 +265,47 @@ class EventClient(_EventRegistrationMixin):
                 f"Payload too large for {topic}: {len(payload)} > {max_size}",
             )
             return False
-        next_generation = self._publish_topic_generations.setdefault(topic, 0)
-        if next_generation == 0:
-            self._wait_for_publish_subscribers(topic)
-        entry_slot_count = self._publish_entry_slot_counts.get(topic, 1)
-        queue_depth = self._publish_queue_depths.get(topic, 1)
-        target_slot = publish_slot_index + (next_generation % queue_depth) * entry_slot_count
         if self._core_mode not in {"rust", "python"}:
             raise RuntimeError("Event client core mode is not set")
-        ok = self._write_publish_payload(topic, target_slot, payload, next_generation, timestamp)
-        if ok:
-            self._publish_topic_generations[topic] += 1
-            self._release_publish_locks(topic)
-        return ok
+        # Reentrant: a signal handler that calls terminate() can publish the topic
+        # that the thread it interrupted is just publishing.
+        order = self._publish_order.get(topic) or self._publish_order.setdefault(topic, threading.RLock())
+        with order:
+            generations = self._publish_topic_generations
+            if generations.setdefault(topic, 0) == 0:
+                self._wait_for_publish_subscribers(topic)
+            queue_depth = self._publish_queue_depths.get(topic, 1)
+            entry_slots = self._publish_entry_slot_counts.get(topic, 1)
+            of_handlers = self._publish_running.get(topic)
+            in_handler = of_handlers is not None
+            if not in_handler:
+                of_handlers = self._publish_running[topic] = []
+            try:
+                # Counted before the write: a handler that interrupts it takes the next number. In
+                # Python 3.9, a handler can also run between these two lines and take the same one.
+                generation = generations[topic]
+                generations[topic] = generation + 1
+                while of_handlers and any(event[2] == generation for event in of_handlers):
+                    generation = generations[topic]
+                    generations[topic] = generation + 1
+                slot = publish_slot_index + (generation % queue_depth) * entry_slots
+                ok = self._write_publish_payload(topic, slot, payload, generation, timestamp)
+                newest = generation
+                while of_handlers and (newer := [e for e in of_handlers if e[0] == slot and e[2] > newest]):
+                    # This write can have replaced the Event of a handler that interrupted it.
+                    event = max(newer, key=itemgetter(2))
+                    newest = event[2]
+                    self._write_publish_payload(topic, *event)
+                if in_handler and ok:
+                    of_handlers.append((slot, payload, generation, timestamp))
+            finally:
+                if not in_handler:
+                    del self._publish_running[topic]
+            if ok:
+                self._release_publish_locks(topic)
+            elif generations[topic] == generation + 1:
+                generations[topic] = generation
+            return ok
 
     def _now_ns(self) -> int:
         try:
@@ -488,38 +524,6 @@ class EventClient(_EventRegistrationMixin):
         self._rust_recv_thread = threading.Thread(target=self._rust_recv_loop, daemon=True)
         self._rust_recv_thread.start()
 
-    def _maybe_bootstrap_rust_subscription(
-        self,
-        topic: str,
-        publisher: str,
-        slot: int,
-        handler: Callable[[bytes, int], None],
-    ):
-        if publisher != "stamped_stream_runtime" or self._buffer_pool is None:
-            return
-        try:
-            snapshot = self._buffer_pool.snapshot(slot)
-            if snapshot is None or snapshot.timestamp <= 0:
-                return
-            timestamp = snapshot.timestamp
-            payload = snapshot.payload
-            published_at = snapshot.published_timestamp
-            self._rust_last_event_ts[(str(topic), str(publisher))] = timestamp
-            self._logger.debug(
-                LOG_ID_SHM,
-                f"Rust bootstrap recv topic={topic} publisher={publisher} payload={len(payload)} ts={timestamp}",
-            )
-            handler(
-                payload,
-                timestamp,
-                EventTimingMetadata(timestamp, published_at, self._now_ns()),
-            )
-        except Exception as exc:
-            self._logger.debug(
-                LOG_ID_SHM,
-                f"Rust bootstrap recv skipped topic={topic} publisher={publisher}: {exc}",
-            )
-
     def _maybe_bootstrap_publish_lock(
         self,
         topic: str,
@@ -679,18 +683,12 @@ class EventClient(_EventRegistrationMixin):
             topic = bytes(topic_buf[: topic_len.value]).decode("utf-8", errors="ignore")
             publisher = bytes(pub_buf[: pub_len.value]).decode("utf-8", errors="ignore")
             payload = bytes(payload_buf[: payload_len.value])
-            key = (str(topic), str(publisher))
-            # Its latest Event was already handled at the subscription. The Core delivers each Event once,
-            # and an App may publish several Events with the same timestamp.
-            if publisher == "stamped_stream_runtime" and self._rust_last_event_ts.get(key) == int(ts.value):
-                continue
             self._logger.debug(
                 LOG_ID_SHM,
                 f"Rust recv topic={topic} publisher={publisher} payload={len(payload)} ts={int(ts.value)}",
             )
             handler = self._topic_handlers.get(str(topic))
             if handler:
-                self._rust_last_event_ts[key] = int(ts.value)
                 handler(
                     payload,
                     int(ts.value),
@@ -698,6 +696,7 @@ class EventClient(_EventRegistrationMixin):
                         int(ts.value),
                         int(published_ts.value),
                         int(received_ts.value),
+                        publisher,
                     ),
                 )
 
@@ -807,7 +806,7 @@ class EventClient(_EventRegistrationMixin):
                 current_handler(
                     value,
                     timestamp,
-                    EventTimingMetadata(timestamp, published_at, self._now_ns()),
+                    EventTimingMetadata(timestamp, published_at, self._now_ns(), snapshot.source or key[1]),
                 )
                 self._subscribe_topic_generations[key] = generation
 

@@ -3,8 +3,9 @@
 # sdk/cpp/tests/control_local_policy_test.cpp and sdk/rust/src/sender.rs.
 # sender: the request sender; verified: the manager connection was verified.
 # authority: what current_protocol_host_authority() returns while the handler
-# runs, with the sender the handler sees. error: expected substring of the
-# refusal (the handler does not run).
+# runs. handler_sender: the caller that the handler of a Control endpoint, a
+# Procedure or an Operation sees. error: expected substring of the refusal (the
+# handler does not run).
 cases:
   - name: protocol_host
     sender: '__r2kernel_host_v1__:{"kind": "protocol", "peer": "compute", "epoch": "backend-a", "codec_source": ""}'

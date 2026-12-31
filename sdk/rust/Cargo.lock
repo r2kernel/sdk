@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "r2kernel"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libc",
  "saphyr-parser",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "r2kernel-build"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "r2kernel",
  "saphyr-parser",

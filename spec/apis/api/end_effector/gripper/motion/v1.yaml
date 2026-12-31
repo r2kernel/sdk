@@ -1,0 +1,106 @@
+version: 1
+id: api.end_effector.gripper.motion.v1
+kind: api_contract
+name: Gripper Motion API Contract
+description: >-
+  Preview. Move the fingers of a gripper to a width, or grasp an object with a
+  limited force.
+events:
+- topic: gripper_motion_state
+  type: msg.end_effector.gripper.v1/GripperMotionState
+  direction: publish
+  description: State of the gripper, on every change and periodically between.
+  semantics:
+    observation: provider_sample
+    delivery: best_effort_latest
+    fanout: allowed
+procedures:
+- name: get_gripper_motion_state
+  description: >-
+    Current state of the gripper.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.end_effector.gripper.v1/GripperMotionState
+  timing_support: none
+  semantics:
+    idempotency: read_only
+    side_effects: none
+- name: get_gripper_limits
+  description: >-
+    What the provider accepts. A goal outside the limits is refused, not cut.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.end_effector.gripper.v1/GripperLimits
+  timing_support: none
+  semantics:
+    idempotency: read_only
+    side_effects: none
+- name: stop_gripper
+  description: >-
+    Ends the running motion where the fingers are. Never opens the gripper and
+    never releases the force on a held object.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.core.common.result.v1/Result
+  timing_support: none
+  semantics:
+    idempotency: idempotent
+    side_effects: stops_motion
+operations:
+- name: move_gripper
+  description: >-
+    Moves the fingers to a width without gripping. Ends a grasp.
+  request: msg.end_effector.gripper.v1/MoveGripperGoal
+  feedback: msg.end_effector.gripper.v1/GripperMotionFeedback
+  result: msg.end_effector.gripper.v1/GripperMotionResult
+  timing_support: none
+  semantics:
+    progress: feedback_stream
+    cancellation: required
+    terminal_states:
+    - succeeded
+    - failed
+    - canceled
+    - rejected
+- name: grasp_object
+  description: >-
+    Closes with a limited force. The force stays on a held object after the
+    Operation, until the next goal.
+  request: msg.end_effector.gripper.v1/GraspGoal
+  feedback: msg.end_effector.gripper.v1/GripperMotionFeedback
+  result: msg.end_effector.gripper.v1/GripperMotionResult
+  timing_support: none
+  semantics:
+    progress: feedback_stream
+    cancellation: required
+    terminal_states:
+    - succeeded
+    - failed
+    - canceled
+    - rejected
+frames:
+  policy: endpoint_declared
+  dynamic_frames: owning_message_only
+timing:
+  clock_domain: r2kernel_sync
+  event_envelope:
+    observed: observed_at_sync_ns
+    published: published_at_sync_ns
+    received: received_at_sync_ns
+  control_envelope:
+    generated: generated_at_sync_ns
+    sent: sent_at_sync_ns
+    execute: execute_at_sync_ns
+    valid_until: valid_until_sync_ns
+state_model:
+  owner: provider
+  lifecycle: runtime_managed
+failure_semantics:
+  transport: runtime_status
+  domain: endpoint_response
+authority:
+  owner: provider
+  command_arbitration: exclusive_required_binding
+limits:
+  source: provider
+  enforcement: provider
+conformance:
+  level: public
+  payload_time: runtime_envelope

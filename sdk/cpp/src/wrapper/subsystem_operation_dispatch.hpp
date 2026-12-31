@@ -160,6 +160,7 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                 return response;
             }
             auto operation = std::make_shared<OperationRecord>();
+            operation->sender = request.sender;
             operation->host_authority = current_protocol_host_authority();
             operation->operation_id = std::to_string(now_ns());
             operation->operation = *operation_name;
@@ -404,7 +405,7 @@ ControlResponse Subsystem::handle_operation_start_request(const ControlRequest& 
                             return;
                         }
                         OperationRequest operation_request;
-                        operation_request.sender = "";
+                        operation_request.sender = operation->sender;
                         operation_request.target = name_;
                         operation_request.operation = operation->operation;
                         operation_request.operation_id = operation->operation_id;

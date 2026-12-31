@@ -237,6 +237,7 @@
                     timestamp,
                     published_at_sync_ns,
                     received_at_sync_ns,
+                    std::string(reinterpret_cast<const char*>(publisher_buf.data()), publisher_len),
                 });
             }
             if (callback) {

@@ -442,12 +442,14 @@ void encoded_payload_rules_and_bytes_subscription() {
     public:
         using Subsystem::Subsystem;
         std::string error;
+        std::string sender;
     private:
         bool on_initialize() override {
             OperationOptions options;
             // Declared, but not message types: "bytes" and the default "string".
             options.request_type = options.feedback_type = options.result_type = "bytes";
-            return register_operation(kOperation, [this](OperationRequest, OperationContext& context) -> std::optional<std::string> {
+            return register_operation(kOperation, [this](OperationRequest request, OperationContext& context) -> std::optional<std::string> {
+                sender = request.sender;
                 const ByteBuffer bytes{1, 2, 3};
                 try { context.publish_state("approaching", view(bytes)); }
                 catch (const std::invalid_argument& exc) { error += exc.what(); }
@@ -471,6 +473,7 @@ void encoded_payload_rules_and_bytes_subscription() {
     for (const auto& event : events) published_encoded = published_encoded || event.encoding != wire::PayloadEncoding::none;
     require(!published_encoded && !events.empty() && events.back().state == "failed",
         "encoded feedback without a message feedback_type did not fail the Operation");
+    require(provider.sender == "peer", "the Operation handler got the caller '" + provider.sender + "'");
 
     // Subscription without JSON: the typed payload arrives as its bytes.
     const auto feedback = wire_fixture("operation-event-feedback-typed.json");

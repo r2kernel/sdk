@@ -122,6 +122,7 @@ class _TimingSupportMixin:
         topic: str,
         payload: Any,
         accepted_at_sync_ns: int,
+        source_subsystem_name: str | None = None,
     ) -> tuple[Any, RequestContext]:
         if _is_timing_wire(payload):
             codec = self._get_rust_message_codec()
@@ -139,6 +140,7 @@ class _TimingSupportMixin:
                 request_header=normalized_header,
                 payload_type=payload_ref,
                 **_timing_context_fields(normalized_header),
+                source_subsystem_name=source_subsystem_name,
                 runtime=self,
                 host_authority=_current_host_authority(self),
             )
@@ -157,6 +159,7 @@ class _TimingSupportMixin:
                 request_header=normalized_header,
                 payload_type=payload_ref,
                 **_timing_context_fields(normalized_header),
+                source_subsystem_name=source_subsystem_name,
                 runtime=self,
                 host_authority=_current_host_authority(self),
             )
@@ -166,6 +169,7 @@ class _TimingSupportMixin:
             topic=topic,
             accepted_at_sync_ns=accepted_at_sync_ns,
             timed=False,
+            source_subsystem_name=source_subsystem_name,
             runtime=self,
             host_authority=_current_host_authority(self),
         )

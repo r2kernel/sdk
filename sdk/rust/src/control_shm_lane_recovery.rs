@@ -5,10 +5,12 @@
 //!   prepared lane: only that exchange failed.
 //! - A published exchange that went late, or whose connection Control closed
 //!   (end of stream before a frame, or a send or receive that failed with
-//!   EPIPE or ECONNRESET), half-closes the lane, waits (bounded by the lane's preparation timeout)
-//!   until Control has closed it, then prepares the lane once more with its
-//!   original capacities, completion mode and timeout. A failed re-preparation
-//!   leaves the explicit tombstone in place.
+//!   EPIPE or ECONNRESET), half-closes the lane and prepares it again at once
+//!   with its original capacities, completion mode and timeout, which bounds
+//!   the whole recovery. Control gives the lane of a closed caller to its next
+//!   connection. A Control before 1.2.0 refuses that until it closed the failed
+//!   connection; the recovery then waits for that and prepares once more. A
+//!   failed re-preparation leaves the explicit tombstone in place.
 //! - Every other failure tombstones a prepared lane and discards an ordinary one.
 use super::*;
 use std::net::Shutdown;
@@ -92,14 +94,16 @@ fn recover_prepared_lane(client: &mut ManagedControlClient, target: &str, topic:
     let (result_ready, route) = (failed.result_ready, failed.route.clone());
     let wire_topic = std::mem::take(&mut failed.wire_topic);
     let failure = failed.failure.take().expect("failed prepared Control lane");
-    let closed = failed.io_mut().and_then(|io| await_peer_close(&io.stream, deadline));
-    // Releases the failed lane's socket, memory budget and release worker
-    // before its replacement is allocated.
+    let retired = failed.retire_socket();
+    // Releases the failed lane's memory budget and release worker before its
+    // replacement is allocated.
     drop(failed);
-    let result = closed.and_then(|()| {
-        client.routes.insert(target.to_owned(), route.clone());
-        prepare_until(client, target, topic, contract, result_ready, deadline)
-    });
+    let closed = peer_closed_by(retired.as_ref(), Instant::now());
+    client.routes.insert(target.to_owned(), route.clone());
+    let mut result = prepare_until(client, target, topic, contract, result_ready, deadline);
+    if result.is_err() && !closed && peer_closed_by(retired.as_ref(), deadline) {
+        result = prepare_until(client, target, topic, contract, result_ready, deadline);
+    }
     match result {
         Ok(()) => metrics.update(|counts| counts.prepared_lane_recoveries += 1),
         Err(error) => {
@@ -112,9 +116,10 @@ fn recover_prepared_lane(client: &mut ManagedControlClient, target: &str, topic:
     }
 }
 
-/// Discard late frames (their descriptors are closed with the data) until
-/// Control closes the half-closed lane, or fail at the recovery deadline.
-fn await_peer_close(stream: &UnixStream, deadline: Instant) -> ClientResult<()> {
+/// Discard late frames (their descriptors are closed with the data) and tell
+/// whether Control closed the half-closed lane by the deadline.
+fn peer_closed_by(retired: Option<&UnixStream>, deadline: Instant) -> bool {
+    let Some(stream) = retired else { return true };
     let mut discarded = [0u8; 256];
     loop {
         // SAFETY: a writable buffer of the given length.
@@ -122,31 +127,28 @@ fn await_peer_close(stream: &UnixStream, deadline: Instant) -> ClientResult<()> 
             libc::recv(stream.as_raw_fd(), discarded.as_mut_ptr().cast(), discarded.len(), libc::MSG_DONTWAIT)
         };
         if count == 0 {
-            return Ok(());
+            return true;
         }
         if count > 0 {
             continue;
         }
-        let error = std::io::Error::last_os_error();
-        match error.kind() {
+        match std::io::Error::last_os_error().kind() {
             std::io::ErrorKind::Interrupted => continue,
-            std::io::ErrorKind::ConnectionReset => return Ok(()),
+            std::io::ErrorKind::ConnectionReset => return true,
             std::io::ErrorKind::WouldBlock => {}
-            _ => return Err(error.into()),
+            _ => return false,
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut,
-                "Control did not close the failed lane before the recovery deadline").into());
+            return false;
         }
         let mut descriptor = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         let wait_ms = remaining.as_millis().clamp(1, 1000) as libc::c_int;
         // SAFETY: one valid descriptor entry.
-        if unsafe { libc::poll(&mut descriptor, 1, wait_ms) } < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                return Err(error.into());
-            }
+        if unsafe { libc::poll(&mut descriptor, 1, wait_ms) } < 0
+            && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+        {
+            return false;
         }
     }
 }

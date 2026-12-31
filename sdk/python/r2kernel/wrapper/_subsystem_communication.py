@@ -561,7 +561,14 @@ class _CommunicationMixin:
         result_type: str | None = None,
         state_type: str | None = "string",
         timing_support: str = "none",
+        concurrent: bool = False,
     ) -> None:
+        """Register the handler of an Operation.
+
+        Handlers run one after the other on one thread; a later goal waits. With
+        ``concurrent`` every goal of this Operation gets a thread of its own, so
+        that a new goal can end the running one.
+        """
         self._ensure_runtime_endpoint_allowed("operations", name)
         self._runtime.register_operation(
             name=name,
@@ -571,6 +578,7 @@ class _CommunicationMixin:
             result_type=result_type,
             state_type=state_type,
             timing_support=timing_support,
+            concurrent=concurrent,
         )
 
     def start_operation_server(self) -> None:

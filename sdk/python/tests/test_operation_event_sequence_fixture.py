@@ -97,6 +97,8 @@ def _runtime() -> SubsystemRuntime:
     runtime._operation_publish_topics_lock = threading.Lock()
     runtime._operation_publish_topics_registered = set()
     runtime._operation_workers = []
+    runtime._concurrent_operations = set()
+    runtime._concurrent_operation_threads = set()
     runtime._operation_server_enabled = True
     runtime._handler_admission = HandlerAdmission()
     runtime._control_server_enabled = True

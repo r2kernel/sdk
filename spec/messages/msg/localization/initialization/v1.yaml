@@ -1,0 +1,87 @@
+version: 1
+id: msg.localization.initialization.v1
+kind: message_set
+description: >-
+  The pose that a person or an application gives to a localizer, and whether
+  measurements confirmed it.
+imports:
+  msg.core.spatial: v1
+messages:
+  InitializePoseGoal:
+    description: Where the robot stands now.
+    fields:
+    - name: frame_id
+      type: string
+      description: >-
+        Frame of the provider's port with the semantic map_reference. Another
+        frame is refused, not transformed.
+    - name: pose
+      type: msg.core.spatial/Pose
+      description: >-
+        Pose of the body frame that the provider localizes, in frame_id. Metres.
+    - name: covariance
+      type: msg.core.spatial/Covariance6x6
+      optional: true
+      description: >-
+        Uncertainty of the pose. The order is x, y, z and the rotations about
+        the x, y and z axes, all in frame_id, in metres and radians. Absent: the
+        default of the provider.
+    - name: timeout_ms
+      type: uint32
+      optional: true
+      description: "Time to wait for the confirmation. Absent: the default of the provider."
+  InitializePoseFeedback:
+    fields:
+    - name: state
+      type: string
+      description: As InitializationState.state.
+    - name: elapsed_ms
+      type: uint32
+  InitializePoseResult:
+    fields:
+    - name: outcome
+      type: string
+      description: >-
+        confirmed when the Operation succeeded. Otherwise not_confirmed,
+        preempted, canceled, fault, or refused. Treat an unknown value as not
+        confirmed.
+    - name: code
+      type: string
+      description: >-
+        The reason when refused: invalid_argument, invalid_frame, robot_moving,
+        not_ready, fault, or busy. The fault of the provider when the outcome is
+        fault. Empty otherwise.
+    - name: detail
+      type: string
+      optional: true
+      description: Text for a person.
+    - name: applied
+      type: bool
+      description: The estimate was changed to the given pose. It stays changed without a confirmation.
+    - name: pose
+      type: msg.core.spatial/Pose
+      optional: true
+      description: The confirmed pose in frame_id. Present only when confirmed.
+  InitializationState:
+    fields:
+    - name: state
+      type: string
+      description: >-
+        uninitialized, initializing, localized, degraded, lost, or fault. Only
+        localized means that measurements support the pose. Treat an unknown
+        value as not localized.
+    - name: frame_id
+      type: string
+      optional: true
+      description: Present together with pose.
+    - name: pose
+      type: msg.core.spatial/Pose
+      optional: true
+      description: The current estimate. Absent when there is none.
+    - name: map_id
+      type: string
+      optional: true
+    - name: fault_code
+      type: string
+      optional: true
+      description: Present only in state fault.

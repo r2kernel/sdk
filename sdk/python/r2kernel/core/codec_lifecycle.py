@@ -32,7 +32,8 @@ class CodecLifecycle:
         self.generation = 0
         self.contract_codecs = {}
         self.event_declarations = {'publishing': set(), 'subscribing': set()}
-        self._activity_lock = threading.Lock()
+        # Reentrant: a signal handler can publish on the thread that it interrupted here.
+        self._activity_lock = threading.RLock()
         # Pair cold lifecycle transitions with heartbeat identity snapshots.
         # Packet execution continues to use the separate activity lock.
         self._status_publication_lock = threading.RLock()

@@ -54,6 +54,11 @@ def _current_host_authority(runtime):
     return dict(value) if isinstance(value, dict) else None
 
 
+def _request_sender(req: dict[str, Any]) -> str | None:
+    """The name of the caller. Only ``source_authority`` and ``host_authority`` are proven."""
+    return str(req.get("sender") or "").strip() or None
+
+
 @dataclass(frozen=True)
 class RequestContext:
     kind: str
@@ -283,6 +288,16 @@ class OperationContext:
     @property
     def request_context(self) -> RequestContext | None:
         return self._request_context
+
+    @property
+    def source_subsystem_name(self) -> str | None:
+        """The subsystem that started the Operation, or ``host:<name>`` for another host."""
+        return self._request_context.source_subsystem_name if self._request_context else None
+
+    @property
+    def host_authority(self) -> dict[str, Any] | None:
+        """The other host the request came from, when Control proved it."""
+        return self._request_context.host_authority if self._request_context else None
 
     @property
     def timed(self) -> bool:

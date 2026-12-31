@@ -1,0 +1,20 @@
+version: 1
+id: component.localizer.initialization.v1
+kind: component
+name: Localizer With Start Pose
+description: Preview. Robot localization component that takes a start pose and confirms it by measurement.
+conformance_apis:
+  - api.localization.v1
+  - api.localization.initialization.v1
+spatial:
+  participation: required
+  ports:
+    map:
+      direction: export
+      semantic: map_reference
+    reference:
+      direction: export
+      semantic: odometry_reference
+    body:
+      direction: export
+      semantic: localized_body

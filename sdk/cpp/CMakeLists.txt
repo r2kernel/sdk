@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(r2kernel_cpp VERSION 1.1.0 LANGUAGES CXX)
+project(r2kernel_cpp VERSION 1.2.0 LANGUAGES CXX)
 
 include(CTest)
 
 set(
     R2KERNEL_CPP_RELEASE_VERSION
-    "1.1.0"
+    "1.2.0"
     CACHE STRING
     "Full R2Kernel C++ SDK release version, including prerelease suffixes."
 )

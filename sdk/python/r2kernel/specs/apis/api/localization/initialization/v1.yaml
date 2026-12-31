@@ -1,0 +1,63 @@
+version: 1
+id: api.localization.initialization.v1
+kind: api_contract
+name: Localization Initialization API Contract
+description: >-
+  Preview. Give a localizer the pose of the robot and learn whether measurements
+  confirmed it.
+procedures:
+- name: get_initialization_state
+  description: >-
+    Whether the localizer has a pose that its measurements support.
+  request: msg.core.common.primitive.v1/Empty
+  response: msg.localization.initialization.v1/InitializationState
+  timing_support: none
+  semantics:
+    idempotency: read_only
+    side_effects: none
+operations:
+- name: initialize_pose
+  description: >-
+    Uses the given pose as the estimate and ends when a later measurement
+    confirms it or the time is over.
+  request: msg.localization.initialization.v1/InitializePoseGoal
+  feedback: msg.localization.initialization.v1/InitializePoseFeedback
+  result: msg.localization.initialization.v1/InitializePoseResult
+  timing_support: none
+  semantics:
+    progress: feedback_stream
+    cancellation: required
+    terminal_states:
+    - succeeded
+    - failed
+    - canceled
+    - rejected
+frames:
+  policy: endpoint_declared
+  dynamic_frames: owning_message_only
+timing:
+  clock_domain: r2kernel_sync
+  event_envelope:
+    observed: observed_at_sync_ns
+    published: published_at_sync_ns
+    received: received_at_sync_ns
+  control_envelope:
+    generated: generated_at_sync_ns
+    sent: sent_at_sync_ns
+    execute: execute_at_sync_ns
+    valid_until: valid_until_sync_ns
+state_model:
+  owner: provider
+  lifecycle: runtime_managed
+failure_semantics:
+  transport: runtime_status
+  domain: endpoint_response
+authority:
+  owner: provider
+  command_arbitration: exclusive_required_binding
+limits:
+  source: provider
+  enforcement: provider
+conformance:
+  level: public
+  payload_time: runtime_envelope

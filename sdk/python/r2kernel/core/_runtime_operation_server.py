@@ -7,6 +7,7 @@ import json
 import queue
 import struct
 import threading
+import time
 import uuid
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -16,6 +17,7 @@ from .request_context import (
     OperationRecord,
     RequestContext,
     ControlRequestContext,
+    _request_sender,
 )
 
 if TYPE_CHECKING:
@@ -95,7 +97,17 @@ class _OperationExecutionMixin:
         with self._operation_lock:
             self._operation_records[operation_id] = record
             self._operation_quiescence.notify_all()
-        self._submit_operation(operation_id)
+        try:
+            if operation in self._concurrent_operations:
+                self._start_concurrent_operation(operation_id)
+            else:
+                self._submit_operation(operation_id)
+        except Exception:
+            # The system has no thread for it: the caller gets a refusal and nothing waits for an end.
+            with self._operation_lock:
+                self._operation_records.pop(operation_id, None)
+                self._operation_quiescence.notify_all()
+            raise
         return {
             "ok": True,
             "accepted": True,
@@ -188,13 +200,15 @@ class _OperationExecutionMixin:
                 self.complete_operation(operation_id=operation_id, state="canceled", result=result)
             else:
                 self.complete_operation(operation_id=operation_id, state="succeeded", result=result)
-        except Exception as exc:
-            self._logger.error(LOG_ID_OPERATION, f"Operation '{record.operation}' failed: {exc}")
+        except (Exception, SystemExit) as exc:
+            # A handler that calls sys.exit() ends its goal, not the program.
+            message = f"the handler called sys.exit({exc})" if isinstance(exc, SystemExit) else str(exc)
+            self._logger.error(LOG_ID_OPERATION, f"Operation '{record.operation}' failed: {message}")
             self.complete_operation(
                 operation_id=operation_id,
                 state="failed",
                 error_code="execution_failed",
-                error_message=str(exc),
+                error_message=message,
             )
 
     def _invoke_control_handler(self, req: dict, *, handler=None, full_request=False) -> dict:
@@ -208,6 +222,7 @@ class _OperationExecutionMixin:
             topic=str(req.get("topic") or ""),
             payload=self._decode_optional_json_bytes(req.get("payload")),
             accepted_at_sync_ns=accepted_at_sync_ns,
+            source_subsystem_name=_request_sender(req),
         )
         try:
             if self._handler_accepts_context(handler):
@@ -234,7 +249,7 @@ class _OperationExecutionMixin:
                         priority_value=request_context.priority_value,
                         late_policy_name=request_context.late_policy_name,
                         max_lateness_ns_value=request_context.max_lateness_ns_value,
-                        source_subsystem_name=(str(req.get("sender") or "").strip() or None) if full_request else request_context.source_subsystem_name,
+                        source_subsystem_name=request_context.source_subsystem_name,
                         source_authority=getattr(self._procedure_handler_context, "authenticated_source", None) if full_request else request_context.source_authority,
                         target_subsystem_name=request_context.target_subsystem_name,
                         runtime=self,
@@ -601,7 +616,26 @@ class _OperationExecutionMixin:
             worker.start()
             self._operation_workers.append(worker)
 
+    def _start_concurrent_operation(self, operation_id: str) -> None:
+        def run() -> None:
+            try:
+                self._run_operation(operation_id)
+            finally:
+                with self._operation_lock:
+                    self._concurrent_operation_threads.discard(thread)
+
+        thread = threading.Thread(target=run, daemon=True, name=f"r2kernel-operation-{operation_id[:8]}")
+        # Under the lock, a stop never sees a thread that has not started. `run` takes it after the start.
+        with self._operation_lock:
+            thread.start()
+            self._concurrent_operation_threads.add(thread)
+
     def _stop_operation_executor(self) -> None:
+        with self._operation_lock:
+            concurrent = list(self._concurrent_operation_threads)
+        deadline = time.monotonic() + 1.0
+        for thread in concurrent:
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
         workers = [worker for worker in self._operation_workers if worker.is_alive()]
         if not workers:
             self._operation_workers = []

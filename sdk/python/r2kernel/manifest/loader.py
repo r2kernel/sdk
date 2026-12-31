@@ -44,7 +44,7 @@ from ._contracts import (
     _runtime_names,
     _reject_capability_contract,
     _is_known_public_contract,
-    _interface_endpoint_names,
+    _interface_endpoints,
 )
 from ._platform import (
     _validate_control_binding_group_identity,
@@ -418,10 +418,9 @@ def validate_runtime_endpoints(subsystem: SubsystemManifest, runtime: Any) -> tu
                     )
                 )
                 continue
-        for endpoint_kind in endpoint_sets:
-            endpoints = _interface_endpoint_names(declaration, endpoint_kind)
-            registered = endpoint_sets[endpoint_kind]
-            for endpoint in endpoints:
+        endpoints = _interface_endpoints(declaration)
+        for endpoint_kind, registered in endpoint_sets.items():
+            for endpoint in endpoints[endpoint_kind]:
                 if endpoint not in registered:
                     issues.append(
                         RuntimeManifestIssue(
@@ -469,11 +468,11 @@ def allowed_runtime_endpoints(subsystem: SubsystemManifest) -> dict[str, tuple[s
     }
 
     for declaration in subsystem.provides.values():
-        for endpoint_kind in allowed:
-            allowed[endpoint_kind].extend(_interface_endpoint_names(declaration, endpoint_kind))
+        for endpoint_kind, endpoints in _interface_endpoints(declaration).items():
+            allowed[endpoint_kind].extend(endpoints)
 
     for declaration in subsystem.requires.values():
-        endpoints = {kind: _interface_endpoint_names(declaration, kind) for kind in allowed}
+        endpoints = _interface_endpoints(declaration)
         allowed["subscribes"].extend(endpoints["publishes"])
         allowed["publishes"].extend(endpoints["subscribes"])
 
@@ -489,8 +488,8 @@ def _interface_declaration_status(declaration: InterfaceDeclaration) -> dict[str
         "labels": dict(declaration.labels),
         "endpoints": {
             name: list(endpoints)
-            for name in ("controls", "procedures", "operations", "publishes", "subscribes")
-            if (endpoints := _interface_endpoint_names(declaration, name))
+            for name, endpoints in _interface_endpoints(declaration).items()
+            if endpoints
         },
     }
     return payload

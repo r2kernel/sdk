@@ -22,6 +22,9 @@ struct EventTimingMetadata {
     std::int64_t observed_at_sync_ns = 0;
     std::int64_t published_at_sync_ns = 0;
     std::int64_t received_at_sync_ns = 0;
+    // The subsystem that published the Event: the name that binding_target()
+    // returns for it.
+    std::string publisher;
 };
 
 using EventMetadataCallback = std::function<void(const EventPayload&, const EventTimingMetadata&)>;

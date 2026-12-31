@@ -201,7 +201,8 @@
             "\"topic\":\"" + json_escape(spec.topic) + "\","
             "\"size\":" + std::to_string(spec.size) + ","
             "\"mode\":\"event\","
-            "\"event_inline_endpoint\":\"" + json_escape(inline_endpoint) + "\""
+            "\"event_inline_endpoint\":\"" + json_escape(inline_endpoint) + "\","
+            "\"event_inline_publisher\":true"
         );
 
         for (int attempt = 1; attempt <= attempts; ++attempt) {
@@ -245,6 +246,13 @@
                  const r2kernel::wrapper::EventPayload& payload,
                  std::int64_t timestamp_ns,
                  int priority) {
+        std::unique_lock<std::mutex> order;
+        {
+            std::lock_guard<std::mutex> guard(mutex);
+            if (publish_slots.find(topic) == publish_slots.end()) return false;
+            order = std::unique_lock<std::mutex>(publish_order[topic], std::defer_lock);
+        }
+        order.lock();
         PublishSlot slot;
         {
             std::lock_guard<std::mutex> guard(mutex);

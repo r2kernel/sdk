@@ -1,6 +1,6 @@
 [package]
 name = "r2kernel-build"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Generates Rust message types from R2Kernel spec files, for use in build scripts"

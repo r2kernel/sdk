@@ -22,6 +22,7 @@ from .request_context import (
     ProcedureContext,
     ControlRequestContext,
     _current_host_authority,
+    _request_sender,
 )
 
 
@@ -142,7 +143,7 @@ class _DispatchMixin:
     def _handle_registered_control_request(self, req: dict) -> dict:
         recv_ts = self.now_ns()
         topic = str(req.get("topic") or "")
-        transport_source = str(req.get("sender") or "").strip() or None
+        transport_source = _request_sender(req)
         source_authority = getattr(self._procedure_handler_context, "authenticated_source", None)
         if transport_source and transport_source.startswith(("__r2kernel_authority_", "__r2kernel_host_")):
             raise ValueError("Authenticated transport context must pass the verified dispatcher")
@@ -304,6 +305,9 @@ class _DispatchMixin:
             else:
                 handler = self._procedure_handlers.get(procedure)
                 contract = self._procedure_contracts.get(procedure) or {}
+                typed = handler is None and procedure in self._typed_procedure_handlers
+                if typed:
+                    handler = self._typed_procedure_handlers[procedure]
                 if handler is None:
                     response = {
                         "request_id": request_id,
@@ -318,6 +322,7 @@ class _DispatchMixin:
                         topic="procedure.call",
                         payload=message.get("params"),
                         accepted_at_sync_ns=recv_ts,
+                        source_subsystem_name=_request_sender(req),
                     )
                     self._enforce_timing_support(
                         kind="procedure",
@@ -330,6 +335,10 @@ class _DispatchMixin:
                         raise ValueError(
                             f"procedure '{procedure}' timed payload type must be '{expected_request_type}', found '{request_context.payload_type}'"
                         )
+                    if typed:
+                        # The handler gets what a typed request gives it: checked and complete values.
+                        codec = self._get_rust_message_codec()
+                        params = codec.decode_message(expected_request_type, codec.encode_json_message(expected_request_type, {} if params is None else params))
                     result = self._invoke_procedure_handler(
                         handler,
                         params,
@@ -360,6 +369,8 @@ class _DispatchMixin:
                             host_authority=request_context.host_authority,
                         ),
                     )
+                    if typed:
+                        result = self._typed_result_as_json_value(str(contract.get("response_type") or "").strip(), result)
                     response = {
                         "request_id": request_id,
                         "ok": True,
@@ -377,6 +388,17 @@ class _DispatchMixin:
             "status": 0,
             "payload": _json_payload(response),
         }
+
+    def _typed_result_as_json_value(self, response_type: str, result: Any) -> Any:
+        """The answer of a typed handler, which may also be an encoded reply with its own status."""
+        codec = self._get_rust_message_codec()
+        if isinstance(result, dict) and {"ts", "status", "payload"} <= set(result.keys()):
+            payload = bytes(result["payload"] or b"")
+            if result["status"]:
+                raise RuntimeError(payload.decode("utf-8", errors="replace"))
+        else:
+            payload = codec.encode_message(response_type, result)
+        return codec.decode_message(response_type, payload)
 
     def _handle_typed_procedure_request(self, req: dict, *, procedure: str | None = None) -> dict:
         recv_ts = self.now_ns()
@@ -413,6 +435,7 @@ class _DispatchMixin:
                         if request_meta.get("max_lateness_ns") is None
                         else int(request_meta["max_lateness_ns"])
                     ),
+                    source_subsystem_name=_request_sender(req),
                     runtime=self,
                     host_authority=_current_host_authority(self),
                 )
@@ -427,6 +450,7 @@ class _DispatchMixin:
                     topic="procedure.call_typed",
                     accepted_at_sync_ns=recv_ts,
                     timed=False,
+                    source_subsystem_name=_request_sender(req),
                     runtime=self,
                     host_authority=_current_host_authority(self),
                 )
@@ -534,6 +558,7 @@ class _DispatchMixin:
                         if request_meta.get("max_lateness_ns") is None
                         else int(request_meta["max_lateness_ns"])
                     ),
+                    source_subsystem_name=_request_sender(req),
                     runtime=self,
                     host_authority=_current_host_authority(self),
                 )
@@ -548,6 +573,7 @@ class _DispatchMixin:
                     topic="operation.start_typed",
                     accepted_at_sync_ns=recv_ts,
                     timed=False,
+                    source_subsystem_name=_request_sender(req),
                     runtime=self,
                     host_authority=_current_host_authority(self),
                 )
@@ -645,6 +671,7 @@ class _DispatchMixin:
                     topic="operation.start",
                     payload=message.get("params"),
                     accepted_at_sync_ns=recv_ts,
+                    source_subsystem_name=_request_sender(req),
                 )
                 self._enforce_timing_support(
                     kind="operation",

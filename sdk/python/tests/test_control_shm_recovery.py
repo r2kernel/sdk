@@ -10,6 +10,7 @@ from __future__ import annotations
 import select
 import socket
 import struct
+import sys
 import threading
 import time
 
@@ -59,10 +60,19 @@ class EchoControl:
         # Close the lane on the next transaction without answering, once released.
         self.close_on_transact = threading.Event()
         self.release_close = threading.Event()
+        # Send only the beginning of the next response.
+        self.stop_in_frame = False
         self.preparations = 0
         self.callbacks = 0
         self.errors: list[BaseException] = []
         self.stop = threading.Event()
+        # Serve every connection on its own thread, as Control does; "refuse" a
+        # preparation while an earlier lane is open, as Control before 1.2.0 does.
+        self.concurrent = False
+        self.refuse_second_lane = False
+        self.open_lanes = 0
+        self.refusals = 0
+        self.threads: list[threading.Thread] = []
         self.registry = ControlShmChannelRegistry(self.policy, ControlShmBudget(self.policy), ControlShmCounters())
         self.client = object.__new__(NativeControlClient)
         self.client._logger = None
@@ -86,11 +96,18 @@ class EchoControl:
                 continue
             except OSError:
                 return
-            with connection:
-                try:
-                    self.serve(connection)
-                except BaseException as error:  # surfaced by close()
-                    self.errors.append(error)
+            if self.concurrent:
+                self.threads.append(threading.Thread(target=self.serve_connection, args=(connection,), daemon=True))
+                self.threads[-1].start()
+            else:
+                self.serve_connection(connection)
+
+    def serve_connection(self, connection: socket.socket):
+        with connection:
+            try:
+                self.serve(connection)
+            except BaseException as error:  # surfaced by close()
+                self.errors.append(error)
 
     def serve(self, connection: socket.socket):
         connection.settimeout(2)
@@ -111,6 +128,12 @@ class EchoControl:
                     _, position = wire._read_u32(frame, position)
                     _, position = wire._read_u32(frame, position)
                     response_capacity, position = wire._read_u32(frame, position)
+                    if self.refuse_second_lane and self.open_lanes:
+                        self.refusals += 1
+                        wire.send_control_shm_frame(connection, b"SRLC\x05\x08\x00" + _string(
+                            "already attached to another live caller connection") + b"\x00")
+                        return
+                    self.open_lanes += 1
                     region = ControlShmRegion.create(self.policy.region_size_for(response_capacity), self.budget)
                     lease = region.write_payload(b"", 0)
                     self.preparations += 1  # Counted before replying: the caller may observe the reply first.
@@ -131,6 +154,11 @@ class EchoControl:
                     self.close_on_transact.clear()
                     self.release_close.wait(2)
                     return
+                if self.stop_in_frame:
+                    self.stop_in_frame = False
+                    connection.sendall(b"\x00\x00")
+                    connection.recv(1)  # until the caller gives up
+                    return
                 time.sleep(self.delay_s)
                 if _peer_closed(connection):
                     return  # The caller's deadline expired; never replay or answer it.
@@ -143,6 +171,7 @@ class EchoControl:
                 ticket += 1
         finally:
             if region is not None:
+                self.open_lanes -= 1
                 region.close()
 
     def transact(self, deadline_ms: float):
@@ -154,8 +183,10 @@ class EchoControl:
         self.registry.close_all()
         self.stop.set()
         self.worker.join(3)
+        for thread in self.threads:
+            thread.join(3)
         self.listener.close()
-        assert not self.worker.is_alive() and self.errors == []
+        assert not any(thread.is_alive() for thread in (self.worker, *self.threads)) and self.errors == []
         assert self.budget.snapshot()["owned_bytes"] == 0
 
 
@@ -179,6 +210,29 @@ def test_late_exchange_reprepares_prepared_lane(tmp_path, monkeypatch):
         control.close()
 
 
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_late_lane_is_prepared_while_its_old_connection_is_open(tmp_path, monkeypatch, refused):
+    """The new lane waits for the old connection only when Control refuses it, as before 1.2.0."""
+    control = EchoControl(tmp_path, monkeypatch)
+    try:
+        control.concurrent, control.refuse_second_lane = True, refused
+        assert control.client.prepare_control("gateway", "control", 8, 16, 1000)
+        control.delay_s = 0.4  # The connection of the late exchange stays open this long.
+        started = time.monotonic()
+        with pytest.raises(socket.timeout):
+            control.transact(10)
+        took = time.monotonic() - started
+        assert 0.4 <= took < 1.0 if refused else took < 0.3, took
+        control.delay_s = 0.0
+        assert control.preparations == 2 and control.refusals == int(refused)
+        assert control.transact(1000)["payload"] == b"echo"
+        assert control.callbacks == 2  # The late request and the new one; no replay.
+        counters = control.registry.counters.snapshot()
+        assert counters["prepared_lane_recoveries"] == 1 and counters["prepared_lane_recovery_failures"] == 0
+    finally:
+        control.close()
+
+
 def test_failed_reprepare_keeps_lane_invalid_and_reports_it(tmp_path, monkeypatch):
     control = EchoControl(tmp_path, monkeypatch)
     try:
@@ -194,6 +248,47 @@ def test_failed_reprepare_keeps_lane_invalid_and_reports_it(tmp_path, monkeypatc
             control.transact(1000)
     finally:
         control.close()
+
+
+def test_a_deadline_in_the_middle_of_a_frame_reprepares_the_lane(tmp_path, monkeypatch):
+    control = EchoControl(tmp_path, monkeypatch)
+    try:
+        assert control.client.prepare_control("gateway", "control", 8, 16, 1000)
+        control.stop_in_frame = True
+        with pytest.raises(wire.ControlShmProtocolError, match="partial"):
+            control.transact(50)
+        assert control.transact(1000)["payload"] == b"echo" and control.preparations == 2
+        counters = control.registry.counters.snapshot()
+        assert counters["prepared_lane_recoveries"] == 1 and counters["prepared_lane_recovery_failures"] == 0
+    finally:
+        control.close()
+
+
+def test_regions_can_be_prepared_at_the_same_time(monkeypatch):
+    """Two late lanes of one provider are prepared again at the same moment."""
+    interval = sys.getswitchinterval()
+    regions = [ControlShmRegion.create(4096) for _ in range(4)]
+    failures: list[BaseException] = []
+
+    def prepare(region):
+        try:
+            for _ in range(400):
+                region._lock_memory()
+        except BaseException as error:
+            failures.append(error)
+
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=prepare, args=(region,)) for region in regions]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+    assert failures == []
+    for region in regions:
+        region.close()  # raises while a view of the mapping is left
 
 
 @pytest.mark.parametrize("drop, error", [("unread", ConnectionResetError), ("idle", BrokenPipeError)])

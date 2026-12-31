@@ -102,6 +102,9 @@ public:
     // Answer the next transaction with a failure (ok=0), then close the lane,
     // as Control does for a transaction failure it reports.
     std::atomic<bool> fail_next_transaction{false};
+    // Refuse a preparation while an earlier lane is open, as Control before 1.2.0 does.
+    std::atomic<bool> refuse_second_lane{false};
+    std::atomic<unsigned> open_lanes{0}, refusals{0};
 private:
     void accept_loop(int listener, bool binary) {
         try {
@@ -173,6 +176,10 @@ private:
         ControlShmConnectionState lane(metrics_);
         std::uint64_t ticket = 1;
         bool prepared = false;
+        struct Open {
+            SessionPeer& peer; bool& prepared; ControlShmDescriptor& socket;
+            ~Open() { if (prepared) { --peer.open_lanes; socket.reset(); } }
+        } open{*this, prepared, socket};
         for (;;) {
             // Wait for the next frame (bounded like its receive), noticing a drop request meanwhile.
             const auto idle_deadline = budget();
@@ -202,13 +209,21 @@ private:
                 const auto request_capacity = reader.scalar<std::uint32_t>();
                 const auto response_capacity = reader.scalar<std::uint32_t>();
                 LocalPayloadLease lease; reader.lease(lease); reader.end();
+                if (refuse_second_lane && open_lanes != 0) {
+                    ++refusals;
+                    std::string refused; append_control_shm_header(refused, kLocalControlKindPrepareResp);
+                    append_u8(refused, 0); append_string(refused, "already attached to another live caller connection");
+                    append_u8(refused, 0);
+                    ControlShmFraming::send_until(socket.get(), refused, -1, budget(), metrics_);
+                    return;
+                }
                 lane.incoming.bind_prepared(lease, std::move(frame.descriptor), request_capacity);
                 lane.outgoing.reserve_payload(response_capacity);
                 std::string response; append_control_shm_header(response, kLocalControlKindPrepareResp);
                 append_u8(response, 1); append_string(response, "");
                 append_payload_lease_binary(response, lane.outgoing.lease(0));
                 // Count before replying: the client may observe the reply first.
-                prepared = true; ++preparations;
+                prepared = true; ++open_lanes; ++preparations;
                 ControlShmFraming::send_until(socket.get(), response, lane.outgoing.descriptor(), budget(), metrics_);
                 continue;
             }
@@ -393,9 +408,11 @@ void split_deadline(bool warm, int handshake_ms, int handler_ms, float deadline_
 }
 // r5v5: one late exchange must not leave the prepared lane dead for the rest of
 // the run. The late call still fails (no replay); the lane is re-prepared within
-// its preparation timeout and the next exchange succeeds.
-void late_exchange_reprepares_lane() {
+// its preparation timeout and the next exchange succeeds. The new lane does not
+// wait for the connection of the late exchange, unless Control refuses it.
+void late_exchange_reprepares_lane(bool refuse_second_lane) {
     SessionPeer peer;
+    peer.refuse_second_lane = refuse_second_lane;
     Environment control("R2KERNEL_CONTROL_SOCKET", peer.control_endpoint);
     {
         R2KernelClient client(ClientOptions{"session.late"});
@@ -404,11 +421,12 @@ void late_exchange_reprepares_lane() {
         const ByteBuffer eight(8, 42);
         auto first = client.transact_control("provider", "echo", eight, 0, 0, 500, 500, -1);
         assert(first && first->timestamp_ns == 1 && peer.preparations == 1);
-        peer.handler_delay_ms = 40;
+        peer.handler_delay_ms = 400;
         const auto late_started = Clock::now();
         rejects([&] { client.transact_control("provider", "echo", eight, 0, 0, 10, 10, -1); });
-        // Bounded: Control's close of the failed lane plus one preparation.
-        assert(Clock::now() - late_started < std::chrono::milliseconds(1000));
+        const auto late = Clock::now() - late_started;
+        assert(refuse_second_lane ? late >= std::chrono::milliseconds(400) : late < std::chrono::milliseconds(300));
+        assert(late < std::chrono::milliseconds(1000) && peer.refusals == (refuse_second_lane ? 1U : 0U));
         peer.handler_delay_ms = 0;
         // The re-preparation completes inside the failed call; the peer thread
         // still finishes the late handler and its consumed ACK on its own time.
@@ -506,7 +524,8 @@ int main() {
     default_priority_follows_the_original_topic();
     invalidation_keeps_prepared_contract();
     invalidation_preserves_pending_and_sticky_failures();
-    late_exchange_reprepares_lane();
+    late_exchange_reprepares_lane(false);
+    late_exchange_reprepares_lane(true);
     reset_lane_reprepares(SessionPeer::kDropUnread);
     reset_lane_reprepares(SessionPeer::kDropIdle);
     reported_failure_keeps_tombstone();

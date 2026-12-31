@@ -231,10 +231,11 @@ reaches Control fails only that exchange and keeps the prepared lane. A late
 exchange after publication, or a connection Control closed or reset (end of
 stream before a frame, or a send that fails with `BrokenPipeError` or a receive
 that fails with `ConnectionResetError`), fails that exchange without replay and
-re-prepares the same lane once, in the call whose exchange failed (another call
+re-prepares the same lane at once, in the call whose exchange failed (another call
 that fails on the same closed lane does not run the recovery), with its original
-capacities, completion mode and preparation timeout, after Control has closed
-the failed connection; the failing call raises its error after that bounded re-preparation
+capacities, completion mode and preparation timeout. If Control refuses that
+while the failed connection is still open, as it did before 1.2.0, the SDK waits
+until Control has closed it and prepares once more. The failing call raises its error after that bounded re-preparation
 (at most the lane's preparation timeout). If re-preparation fails, the lane stays
 invalid until an explicit preparation or rebind. Route, codec, binding, protocol
 and capacity failures, and a transaction failure that Control reports in its

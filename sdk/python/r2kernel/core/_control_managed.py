@@ -18,7 +18,7 @@ from ._control_shm import (
     encode_transact_request as encode_shm_transact_request,
 )
 from . import _notify_endpoints
-from ._control_shm_transport import await_control_shm_peer_close
+from ._control_shm_transport import control_shm_peer_closed_by
 from .control_client import exchange_control_request
 from .control_source_topic import encode_source_topic
 
@@ -130,10 +130,12 @@ class _ManagedControlMixin:
         """Cold: re-prepare a prepared lane after one late or peer-closed exchange.
 
         The failed exchange is not replayed and its exception is still raised.
-        Wait until Control has finished that transaction and closed the old
-        connection, then prepare with the lane's original capacities, completion
-        mode and timeout, which also bounds the whole recovery. A failure leaves
-        the lane invalid until an explicit rebind/preparation, as before.
+        Prepare at once with the lane's original capacities, completion mode and
+        timeout, which also bounds the whole recovery: Control gives the lane of
+        a closed caller to its next connection. A Control before 1.2.0 refuses
+        that until it closed the old connection; then wait for that and prepare
+        once more. A failure leaves the lane invalid until an explicit
+        rebind/preparation, as before.
         """
         counters = self._control_shm_channel_registry.counters
         parameters = channel.preparation_parameters
@@ -142,19 +144,23 @@ class _ManagedControlMixin:
                 raise ControlShmProtocolError("prepared lane has no recorded preparation contract")
             request_capacity, response_capacity, result_ready, timeout_ms = parameters
             deadline = time.monotonic() + timeout_ms / 1000.0
+            closed = control_shm_peer_closed_by(retired, time.monotonic())
             try:
-                await_control_shm_peer_close(retired, deadline)
-            finally:
-                retired.close()
-            self.prepare_control(target, topic, request_capacity, response_capacity, timeout_ms,
-                                 result_ready, _deadline=deadline)
+                self.prepare_control(target, topic, request_capacity, response_capacity, timeout_ms,
+                                     result_ready, _deadline=deadline)
+            except Exception:
+                if closed or not control_shm_peer_closed_by(retired, deadline):
+                    raise
+                self.prepare_control(target, topic, request_capacity, response_capacity, timeout_ms,
+                                     result_ready, _deadline=deadline)
             counters.increment("prepared_lane_recoveries")
         except Exception as error:
-            retired.close()
             counters.increment("prepared_lane_recovery_failures")
             self._last_transport_error = (
                 f"{self._last_transport_error}; prepared lane re-preparation failed: {error}"
             )
+        finally:
+            retired.close()
 
     def _managed_transact_request(
         self,

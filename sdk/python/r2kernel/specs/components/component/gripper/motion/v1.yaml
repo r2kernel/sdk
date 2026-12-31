@@ -1,0 +1,16 @@
+version: 1
+id: component.gripper.motion.v1
+kind: component
+name: Gripper Motion
+description: Preview. Component contract for a gripper with controlled width and force.
+conformance_apis:
+  - api.end_effector.gripper.motion.v1
+spatial:
+  participation: required
+  ports:
+    base:
+      direction: import
+      semantic: end_effector_mount
+    grasp:
+      direction: export
+      semantic: grasp_frame

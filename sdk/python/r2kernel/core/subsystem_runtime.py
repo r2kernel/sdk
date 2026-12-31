@@ -103,6 +103,8 @@ class SubsystemRuntime(
         self._operation_quiescence = threading.Condition(self._operation_lock)
         self._operation_queue: queue.Queue[str | None] = queue.Queue()
         self._operation_workers: list[threading.Thread] = []
+        self._concurrent_operations: set[str] = set()
+        self._concurrent_operation_threads: set[threading.Thread] = set()
         self._operation_publish_topics_registered: set[str] = set()
         self._operation_publish_topics_lock = threading.Lock()
         self._rust_message_codec = None
@@ -455,20 +457,17 @@ class SubsystemRuntime(
                 return {}
             deployment = getattr(self._owner, "deployment_manifest", None)
             launch_bindings = self._snapshot_launch_bindings()
-            # Building the public endpoint inventory parses the entire platform API.
-            # Reuse only the declaration snapshot for one prepared generation.
+            # Building this part parses the contract files of every public interface, too much
+            # work for each heartbeat. It changes only with the values compared here.
             # Spatial state and live Control resolution stay outside this cache.
-            lifecycle = getattr(self, "_codec_lifecycle", None)
-            generation = (lifecycle.generation if "api.platform.v1" in
-                          getattr(lifecycle, "contract_codecs", {}) else 0)
+            generation = getattr(getattr(self, "_codec_lifecycle", None), "generation", 0)
             cached = getattr(self, "_manifest_snapshot", None)
-            if (generation and cached and cached[0] is manifest and cached[1] is deployment
+            if (cached and cached[0] is manifest and cached[1] is deployment
                     and cached[2] == launch_bindings and cached[3] == generation):
                 payload = deepcopy(cached[4])
             else:
                 payload = subsystem_manifest_status_payload(manifest, deployment, launch_bindings)
-                if generation and not payload.get("binding_errors"):
-                    self._manifest_snapshot = (manifest, deployment, launch_bindings, generation, deepcopy(payload))
+                self._manifest_snapshot = (manifest, deployment, launch_bindings, generation, deepcopy(payload))
             spatial_getter = getattr(self._owner, "spatial_status_payload", None)
             if callable(spatial_getter):
                 runtime_spatial = spatial_getter()

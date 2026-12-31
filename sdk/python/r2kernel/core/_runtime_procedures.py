@@ -149,6 +149,7 @@ class _ProcedureMixin:
         result_type: str | None = None,
         state_type: str | None = "string",
         timing_support: str = "none",
+        concurrent: bool = False,
     ) -> None:
         operation_name = str(name).strip()
         if not operation_name:
@@ -156,6 +157,7 @@ class _ProcedureMixin:
         timing_support = self._normalize_timing_support(timing_support)
         self._ensure_endpoint_plane_available(operation_name, plane="operation")
         self._operation_handlers[operation_name] = handler
+        (self._concurrent_operations.add if concurrent else self._concurrent_operations.discard)(operation_name)
         if any(value is not None for value in (request_type, feedback_type, result_type, state_type)):
             self._operation_contracts[operation_name] = {
                 "request_type": request_type,
@@ -186,6 +188,7 @@ class _ProcedureMixin:
         result_type: str | None = None,
         state_type: str | None = "string",
         timing_support: str = "none",
+        concurrent: bool = False,
     ) -> None:
         self._register_operation(
             name,
@@ -195,6 +198,7 @@ class _ProcedureMixin:
             result_type=result_type,
             state_type=state_type,
             timing_support=timing_support,
+            concurrent=concurrent,
         )
 
     def _start_procedure_server(self) -> None:

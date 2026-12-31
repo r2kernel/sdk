@@ -419,6 +419,9 @@ struct R2KernelClient::Impl {
     std::condition_variable startup_barrier_cv;
     std::unordered_map<std::string, r2kernel::wrapper::EventPublishSpec> publish_specs;
     std::unordered_map<std::string, PublishSlot> publish_slots;
+    // One Event of a topic at a time: two threads would write the same slot
+    // with the same generation. Taken before `mutex`; entries stay.
+    std::unordered_map<std::string, std::mutex> publish_order;
     std::unordered_map<std::string, std::unordered_map<std::string, R2KernelLockHandle*>> publish_locks;
     std::unordered_map<std::string, r2kernel::wrapper::EventSubscribeSpec> subscribe_specs;
     r2kernel::wrapper::LifecycleTransitionHandler lifecycle_transition_handler;

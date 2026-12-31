@@ -171,6 +171,8 @@ class EventMessageTypeTests(unittest.TestCase):
         client._publish_slots = {"probe": 0}
         client._topic_max_sizes = {"probe": 17}
         client._publish_topic_generations = {"probe": 1}
+        client._publish_order = {}
+        client._publish_running = {}
         client._publish_entry_slot_counts = {}
         client._publish_queue_depths = {}
         client._release_publish_locks = lambda _topic: None

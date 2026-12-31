@@ -414,6 +414,11 @@ int r2kernel_event_client_subscribe_latest_ex(R2KernelEventClient* handle, const
  * out_topic_len/out_publisher_len/out_payload_len and BufferTooSmall (-4) is
  * returned; retry with buffers of at least those sizes to receive it. A caller
  * that retries without growing receives BufferTooSmall again.
+ *
+ * out_publisher is the subsystem that published the Event, also when it runs on
+ * another host. Before 1.2.0, and with a Control before 1.2.0, it is the
+ * publisher name of the subscription, which is the same for all Events that
+ * come from other hosts (federation.subsystem_name).
  */
 int r2kernel_event_client_recv(
     R2KernelEventClient* handle,

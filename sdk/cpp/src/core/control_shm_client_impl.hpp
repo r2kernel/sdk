@@ -279,8 +279,8 @@ std::optional<r2kernel::wrapper::ControlResponse> transact_control_shm_session(
             std::cerr << "Control SHM exchange failed before publication (lane kept): " << error.what() << '\n';
             throw;
         }
-        // A late or peer-closed exchange on a prepared lane is re-prepared after
-        // Control closes the failed connection; other failures stay tombstoned.
+        // A late or peer-closed exchange on a prepared lane is re-prepared;
+        // other failures stay tombstoned.
         // Peer-closed is what the socket primitives reported: end of stream
         // before a frame, or a send, receive or wait that found the lane reset
         // (EPIPE, ECONNRESET; a wait that saw the pending error leaves it to that
@@ -307,11 +307,12 @@ std::optional<r2kernel::wrapper::ControlResponse> transact_control_shm_session(
 }
 
 // Cold: bounded re-preparation of a prepared lane whose exchange failed late.
-// The failed exchange is never replayed and its error is still raised. First
-// wait until Control has finished that transaction and closed the connection,
-// so the fresh lane cannot race the old one for the provider channel; then
-// prepare with the lane's original capacities, completion mode and timeout.
-// A failure leaves the explicit tombstone of the failed lane in place.
+// The failed exchange is never replayed and its error is still raised. Prepare
+// at once with the lane's original capacities, completion mode and timeout:
+// Control gives the lane of a closed caller to its next connection even while
+// the thread that served the failed one does not run. A Control before 1.2.0
+// refuses that; then wait until it closed the failed connection and prepare
+// once more. A failure leaves the explicit tombstone of the failed lane in place.
 #if defined(__GNUC__) || defined(__clang__)
 [[gnu::cold]] [[gnu::noinline]]
 #endif
@@ -321,10 +322,17 @@ void recover_prepared_control_shm_lane(const ControlShmClientChannel& failed, Co
     try {
         if (failed.preparation_timeout_ms <= 0)
             throw std::runtime_error("Control lane has no preparation timeout to bound its recovery");
-        await_control_shm_peer_close(retired.get(), deadline);
-        retired.reset();
-        prepare_control_shm(failed.session.target, failed.session.topic, failed.request_capacity,
-            failed.response_capacity, failed.preparation_timeout_ms, failed.prepared_result_ready, deadline);
+        const auto prepare = [&] {
+            prepare_control_shm(failed.session.target, failed.session.topic, failed.request_capacity,
+                failed.response_capacity, failed.preparation_timeout_ms, failed.prepared_result_ready, deadline);
+        };
+        const bool closed = control_shm_peer_closed_by(retired.get(), std::chrono::steady_clock::now());
+        try {
+            prepare();
+        } catch (const std::exception&) {
+            if (closed || !control_shm_peer_closed_by(retired.get(), deadline)) throw;
+            prepare();
+        }
         ++control_shm_metrics.prepared_lane_recoveries;
         std::cerr << "Control SHM prepared lane re-prepared after the failed exchange\n";
     } catch (const std::exception& error) {
@@ -333,23 +341,22 @@ void recover_prepared_control_shm_lane(const ControlShmClientChannel& failed, Co
     }
 }
 
-// Cold: discard late frames (their descriptors are closed with the data) until
-// Control closes the retired connection, or fail at the recovery deadline.
-static void await_control_shm_peer_close(int socket, ControlShmFraming::Deadline deadline) {
-    if (socket < 0) return;
+// Cold: discard late frames (their descriptors are closed with the data) and
+// tell whether Control closed the retired connection by the deadline.
+static bool control_shm_peer_closed_by(int socket, ControlShmFraming::Deadline deadline) {
+    if (socket < 0) return true;
     char discarded[256];
     for (;;) {
         const auto count = ::recv(socket, discarded, sizeof(discarded), MSG_DONTWAIT);
-        if (count == 0) return;
+        if (count == 0) return true;
         if (count > 0) continue;
         if (errno == EINTR) continue;
-        if (errno == ECONNRESET) return;
+        if (errno == ECONNRESET) return true;
         if (errno != EAGAIN && errno != EWOULDBLOCK)
             throw std::runtime_error("Control v5 failed-lane drain failed");
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count();
-        if (remaining <= 0)
-            throw ControlShmDeadlineError("Control did not close the failed lane before the recovery deadline");
+        if (remaining <= 0) return false;
         pollfd descriptor{socket, POLLIN, 0};
         const int ready = ::poll(&descriptor, 1, static_cast<int>(std::min<std::int64_t>(remaining, 1000)));
         if (ready < 0 && errno != EINTR) throw std::runtime_error("Control v5 failed-lane wait failed");

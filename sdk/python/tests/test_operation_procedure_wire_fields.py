@@ -13,6 +13,8 @@ import unittest
 from r2kernel.core._handler_admission import HandlerAdmission
 from r2kernel.core.request_context import RequestContext
 from r2kernel.core.subsystem_runtime import OperationRecord, SubsystemRuntime
+from r2kernel.interface.codec import RustMessageCodec
+from r2kernel.interface.prepared_codec import PreparedMessageCodec, PreparedSchemaContext
 
 
 def _runtime() -> SubsystemRuntime:
@@ -24,6 +26,7 @@ def _runtime() -> SubsystemRuntime:
     runtime._operation_records = {}
     runtime._operation_contracts = {}
     runtime._procedure_contracts = {}
+    runtime._typed_procedure_handlers = {}
     runtime._operation_server_enabled = True
     runtime._handler_admission = HandlerAdmission()
     runtime._extract_request_context = lambda **kwargs: (
@@ -67,6 +70,45 @@ class ProcedureWireFieldTest(unittest.TestCase):
         self.assertEqual(response["error_message"], "missing procedure name")
         self.assertFalse(response["ok"])
         self.assertEqual(self.calls, [])
+
+    def test_a_typed_procedure_answers_a_json_call_with_checked_values(self) -> None:
+        # The Consoles and `r2kernel procedure call` send JSON. The C++ and Rust SDKs convert it too.
+        number = "msg.core.common.primitive.v1/Int32Value"
+        seen, answer = [], {"value": 8}
+        self.runtime._procedure_handlers = {}
+        self.runtime._typed_procedure_handlers = {"next": lambda params: seen.append(params) or answer}
+        self.runtime._procedure_contracts = {"next": {"request_type": number, "response_type": number}}
+        self.runtime._get_rust_message_codec = RustMessageCodec
+        call = lambda params: _decoded(self.runtime._handle_procedure_request(_request(
+            {"procedure": "next", "request_id": "r4", "params": params})))
+        self.assertEqual(call({"value": 7}), {"request_id": "r4", "ok": True, "result": {"value": 8}})
+        self.assertEqual(seen, [{"value": 7}])
+        for wrong in ({"value": "text"}, {"speed": 1}, [1], 0):
+            self.assertEqual(call(wrong)["error_code"], "execution_failed", wrong)
+        self.assertEqual(len(seen), 1, "a wrong request must not reach the handler")
+        answer = {"ts": 1, "status": 0, "payload": RustMessageCodec().encode_message(number, {"value": 9})}
+        self.assertEqual(call({"value": 7})["result"], {"value": 9})
+        answer = {"ts": 1, "status": 1, "payload": b"not now"}
+        self.assertEqual(call({"value": 7}), {"request_id": "r4", "ok": False, "error_code": "execution_failed",
+                                              "error_message": "not now"})
+
+    def test_a_typed_procedure_gets_and_returns_bytes_in_a_json_call(self) -> None:
+        outcome = "msg.core.common.result.v1/Result"
+        # A running subsystem uses the prepared codec.
+        for codec in (PreparedMessageCodec(PreparedSchemaContext()), RustMessageCodec()):
+            with self.subTest(codec=type(codec).__name__):
+                seen = []
+                self.runtime._procedure_handlers = {}
+                self.runtime._typed_procedure_handlers = {"mirror": lambda params: seen.append(params["detail"]) or params}
+                self.runtime._procedure_contracts = {"mirror": {"request_type": outcome, "response_type": outcome}}
+                self.runtime._get_rust_message_codec = lambda: codec
+                call = lambda **params: _decoded(self.runtime._handle_procedure_request(
+                    _request({"procedure": "mirror", "params": {"success": True, "status": "done", **params}})))
+                answer = call(detail="01ab")
+                self.assertEqual((answer["ok"], answer["result"]["detail"], seen), (True, "01ab", [b"\x01\xab"]))
+                for wrong in ("not hex", 1, True):
+                    self.assertEqual(call(detail=wrong)["error_code"], "execution_failed", wrong)
+                self.assertEqual(len(seen), 1, "a wrong request must not reach the handler")
 
     def test_bytes_in_a_result_are_hex_text_and_not_a_failure(self) -> None:
         # api.end_effector.gripper.v1 answers with Result, whose detail is bytes.

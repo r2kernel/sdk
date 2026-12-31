@@ -67,7 +67,6 @@ def _client() -> EventClient:
     client._rust_event_handle = object()
     client._rust_recv_stop = threading.Event()
     client._max_subscribe_payload_size = 1024
-    client._rust_last_event_ts = {}
     client._topic_handlers = {}
     return client
 
@@ -85,17 +84,18 @@ class EventReceiveBufferGrowthTests(unittest.TestCase):
         self.assertEqual(lib.calls, [(256, 256, 1024), (300, 256, 5000)])
         self.assertEqual(client._logger.errors, [])
 
-    def test_events_with_the_same_timestamp_are_all_delivered(self) -> None:
-        for publisher, expected in ((b"publisher", [b"1", b"2"]), (b"stamped_stream_runtime", [b"1"])):
-            with self.subTest(publisher=publisher):
-                client = _client()
-                lib = _KeepingEventLib(client, b"topic", publisher, b"1")
-                lib.queue.append((b"topic", publisher, b"2"))
-                client._rust_core = SimpleNamespace(lib=lib)
-                delivered: list[bytes] = []
-                client._topic_handlers["topic"] = lambda data, _ts, _meta: delivered.append(data)
-                client._rust_recv_loop()
-                self.assertEqual(delivered, expected)
+    def test_events_with_the_same_timestamp_are_all_delivered_with_their_publisher(self) -> None:
+        # A Control before 1.2.0 gives all Events of other hosts the last name.
+        client = _client()
+        lib = _KeepingEventLib(client, b"topic", b"robot.base_a", b"1")
+        events = [(b"robot.base_b", b"2"), (b"robot.base_b", b"3"), (b"stamped_stream_runtime", b"4"),
+                  (b"stamped_stream_runtime", b"5")]
+        lib.queue.extend((b"topic", publisher, payload) for publisher, payload in events)
+        client._rust_core = SimpleNamespace(lib=lib)
+        delivered: list[tuple[bytes, bytes]] = []
+        client._topic_handlers["topic"] = lambda data, _ts, meta: delivered.append((meta.publisher.encode(), data))
+        client._rust_recv_loop()
+        self.assertEqual(delivered, [(b"robot.base_a", b"1"), *events])
 
     def test_too_small_without_reported_lengths_is_an_explicit_error(self) -> None:
         client = _client()

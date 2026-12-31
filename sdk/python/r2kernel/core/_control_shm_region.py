@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import mmap
 import os
 import struct
@@ -281,6 +282,25 @@ def _release_prepared(budget: "ControlShmBudget | None", size: int) -> None:
         _ProcessPreparedMemory.instance().release(page_rounded_bytes(size))
 
 
+class _PyBuffer(ctypes.Structure):
+    _fields_ = [
+        ("buf", ctypes.c_void_p), ("obj", ctypes.c_void_p),
+        ("len", ctypes.c_ssize_t), ("itemsize", ctypes.c_ssize_t),
+        ("readonly", ctypes.c_int), ("ndim", ctypes.c_int),
+        ("format", ctypes.c_void_p), ("shape", ctypes.c_void_p),
+        ("strides", ctypes.c_void_p), ("suboffsets", ctypes.c_void_p),
+        ("internal", ctypes.c_void_p),
+    ]
+
+
+# Bound once: a binding of its own in each call would change the types under
+# another thread that prepares a region at the same time.
+_get_buffer = ctypes.PYFUNCTYPE(
+    ctypes.c_int, ctypes.py_object, ctypes.POINTER(_PyBuffer), ctypes.c_int
+)(("PyObject_GetBuffer", ctypes.pythonapi))
+_release_buffer = ctypes.PYFUNCTYPE(None, ctypes.POINTER(_PyBuffer))(("PyBuffer_Release", ctypes.pythonapi))
+
+
 class ControlShmRegion:
     """A producer-owned anonymous POSIX region or a borrowed received mapping."""
 
@@ -321,30 +341,12 @@ class ControlShmRegion:
         self._prepared = True
 
     def _lock_memory(self) -> None:
-        import ctypes
-
-        class Buffer(ctypes.Structure):
-            _fields_ = [
-                ("buf", ctypes.c_void_p), ("obj", ctypes.c_void_p),
-                ("len", ctypes.c_ssize_t), ("itemsize", ctypes.c_ssize_t),
-                ("readonly", ctypes.c_int), ("ndim", ctypes.c_int),
-                ("format", ctypes.c_void_p), ("shape", ctypes.c_void_p),
-                ("strides", ctypes.c_void_p), ("suboffsets", ctypes.c_void_p),
-                ("internal", ctypes.c_void_p),
-            ]
-
         for offset in range(0, self.size, mmap.PAGESIZE):
             value = self.mapping[offset]
             if self.writable:
                 self.mapping[offset] = value
-        view = Buffer()
-        get_buffer = ctypes.pythonapi.PyObject_GetBuffer
-        get_buffer.argtypes = [ctypes.py_object, ctypes.POINTER(Buffer), ctypes.c_int]
-        get_buffer.restype = ctypes.c_int
-        release_buffer = ctypes.pythonapi.PyBuffer_Release
-        release_buffer.argtypes = [ctypes.POINTER(Buffer)]
-        release_buffer.restype = None
-        get_buffer(self.mapping, ctypes.byref(view), 0)
+        view = _PyBuffer()
+        _get_buffer(self.mapping, ctypes.byref(view), 0)
         try:
             libc = ctypes.CDLL(None, use_errno=True)
             libc.mlock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
@@ -353,7 +355,7 @@ class ControlShmRegion:
                 error = ctypes.get_errno()
                 raise OSError(error, os.strerror(error))
         finally:
-            release_buffer(ctypes.byref(view))
+            _release_buffer(ctypes.byref(view))
 
     @classmethod
     def create(cls, size: int, budget: ControlShmBudget | None = None) -> "ControlShmRegion":

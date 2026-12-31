@@ -7,6 +7,7 @@ import unittest
 import yaml
 from unittest.mock import patch
 
+from r2kernel.interface import prepared_codec
 from r2kernel.interface.codec import RustMessageCodec
 from r2kernel.interface.prepared_codec import PreparedSchemaContext, PreparedMessageCodec
 from r2kernel.spec_paths import frozen_spec_sources, resolve_spec_path, read_spec_text
@@ -39,6 +40,42 @@ class PreparedCodecTests(unittest.TestCase):
                 self.assertEqual(codec.decode(codec.encode(value)), value)
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
             list(workers.map(worker, (0, 1000, 2000, 3000)))
+
+    def test_a_signal_handler_does_not_change_the_message_that_it_interrupted(self):
+        codec = PreparedSchemaContext([]).prepare(REF)
+        value, other = {'index': 7, 'value': True}, {'index': 8, 'value': False}
+        wire, other_wire = codec.encode(value), codec.encode(other)
+        check, seen = prepared_codec._check, []
+        def interrupted(result, operation):
+            # The native part is done, and its output is not read yet.
+            check(result, operation)
+            if not seen:
+                seen.append(None)
+                seen.extend((codec.encode(other), codec.decode(other_wire)))
+        for work, expected in ((lambda: codec.encode(value), wire), (lambda: codec.decode(wire), value)):
+            seen.clear()
+            with patch.object(prepared_codec, '_check', interrupted):
+                self.assertEqual(work(), expected)
+            self.assertEqual(seen, [None, other_wire, other])
+        self.assertEqual(codec.encode(value), wire)
+
+    def test_a_signal_handler_does_not_change_a_message_of_the_generic_codec(self):
+        codec = RustMessageCodec()
+        value, other = {'index': 7, 'value': True}, {'index': 8, 'value': False}
+        wire, other_wire = codec.encode_message(REF, value), codec.encode_message(REF, other)
+        read, seen = prepared_codec._Workspace.byte_result, []
+        def interrupted(workspace):
+            # The native part is done, and its output is not read yet.
+            if not seen:
+                seen.append(None)
+                seen.extend((codec.encode_message(REF, other), codec.decode_message(REF, other_wire)))
+            return read(workspace)
+        for work, expected in ((lambda: codec.encode_message(REF, value), wire),
+                               (lambda: codec.decode_message(REF, wire), value)):
+            seen.clear()
+            with patch.object(prepared_codec._Workspace, 'byte_result', interrupted):
+                self.assertEqual(work(), expected)
+            self.assertEqual(seen, [None, other_wire, other])
 
     def test_prepared_timing_envelopes_match_existing_core_wire(self):
         prepared = PreparedMessageCodec(PreparedSchemaContext([]))

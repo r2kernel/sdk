@@ -15,9 +15,11 @@ namespaces:
   msg.core.linalg: v1
   msg.core.spatial: v1
   msg.diagnostics.health: v1
+  msg.end_effector.gripper: v1
   msg.io.analog.timed_output: v1
   msg.io.digital.timed_output: v1
   msg.io.input: v1
+  msg.localization.initialization: v1
   msg.localization: v1
   msg.locomotion.legged: v1
   msg.locomotion.mobile_base: v1

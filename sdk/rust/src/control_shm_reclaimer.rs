@@ -143,6 +143,12 @@ impl Channel {
     pub(crate) fn io_mut(&mut self) -> ClientResult<&mut ChannelIo> {
         self.io.as_mut().ok_or_else(|| "Control lane has not been reclaimed".into())
     }
+    /// Cold: a second handle of an idle lane's socket. The lane is dropped
+    /// without shutting the socket down, so that the read side still shows
+    /// when Control closes its end.
+    pub(super) fn retire_socket(&mut self) -> Option<UnixStream> {
+        self.state.0.lock().ok()?.shutdown.take()
+    }
     pub(super) fn transaction_parts(&mut self) -> ClientResult<(&mut ChannelIo, &str, &ControlRoute)> {
         let io = self.io.as_mut().ok_or("Control lane has not been reclaimed")?;
         Ok((io, &self.wire_topic, &self.route))

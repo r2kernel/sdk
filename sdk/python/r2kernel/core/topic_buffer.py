@@ -11,6 +11,8 @@ from multiprocessing import shared_memory, resource_tracker
 
 
 HEADER_SEQ_INDEX = 0
+# Length of the name that Control adds to an Event of another host, or zero.
+HEADER_SOURCE_LEN_INDEX = 1
 HEADER_LEN_INDEX = 8
 HEADER_GEN_INDEX = 16
 HEADER_TS_INDEX = 32
@@ -67,6 +69,8 @@ class SlotSnapshot:
     prev_timestamp: int
     published_timestamp: int
     payload: bytes | None = None
+    # The publisher on another host, for an Event from there.
+    source: str | None = None
 
 
 class _PyTopicBufferPool:
@@ -108,6 +112,7 @@ class _PyTopicBufferPool:
             previous = struct.unpack_from("<q", self._shm.buf, start + HEADER_TS_INDEX)[0]
             self._shm.buf[start] = SEQ_WRITING
             self._shm.buf[start + PAYLOAD_OFFSET:start + PAYLOAD_OFFSET + len(data)] = data
+            self._shm.buf[start + HEADER_SOURCE_LEN_INDEX] = 0
             struct.pack_into("<I", self._shm.buf, start + HEADER_LEN_INDEX, len(data))
             self._shm.buf[start + HEADER_GEN_INDEX:start + HEADER_GEN_INDEX + 8] = metadata[:8]
             struct.pack_into("<q", self._shm.buf, start + HEADER_PREV_TS_INDEX, previous)
@@ -137,7 +142,25 @@ class _PyTopicBufferPool:
             self._ensure_buffer(slot_index, length)
             timestamp, previous, published = struct.unpack_from("<qqq", self._shm.buf, start + HEADER_TS_INDEX)
             payload = bytes(self._shm.buf[start + PAYLOAD_OFFSET:start + PAYLOAD_OFFSET + length]) if include_payload else None
-            return SlotSnapshot(seq, length, generation, timestamp, previous, published if published > 0 else timestamp, payload)
+            source = self._source(slot_index, length) if include_payload else None
+            return SlotSnapshot(seq, length, generation, timestamp, previous, published if published > 0 else timestamp,
+                                payload, source)
+
+    def _source(self, slot_index: int, length: int) -> str | None:
+        """The name behind the payload, as `source_guarded` in shm.rs of the Core reads it. It is in the next slot
+        when the payload leaves no room, and the publication time before it tells it from an older name."""
+        start = slot_index * self.slot_size
+        needed = 8 + self._shm.buf[start + HEADER_SOURCE_LEN_INDEX]
+        capacity = self.slot_size - PAYLOAD_OFFSET
+        at = start + PAYLOAD_OFFSET + length if length + needed <= capacity else start + self.slot_size + PAYLOAD_OFFSET
+        if needed == 8 or needed > capacity or at + needed > self.buffer_size:
+            return None
+        if self._shm.buf[at:at + 8] != self._shm.buf[start + HEADER_PUBLISHED_TS_INDEX:start + HEADER_PUBLISHED_TS_INDEX + 8]:
+            return None
+        try:
+            return bytes(self._shm.buf[at + 8:at + needed]).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
 
     def read_payload(self, slot_index: int) -> bytes:
         value = self.snapshot(slot_index)

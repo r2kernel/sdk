@@ -273,13 +273,16 @@ def _is_known_public_contract(contract: str) -> bool:
     return False
 
 
-def _interface_endpoint_names(declaration: InterfaceDeclaration, endpoint_kind: str) -> tuple[str, ...]:
-    explicit = declaration.endpoints.get(endpoint_kind) or ()
-    if explicit:
+_ENDPOINT_KINDS = ("controls", "procedures", "operations", "publishes", "subscribes")
+
+
+def _interface_endpoints(declaration: InterfaceDeclaration) -> dict[str, tuple[str, ...]]:
+    """The endpoint names of each kind. The files of a public contract are read once for all kinds."""
+    explicit = {kind: tuple(declaration.endpoints.get(kind) or ()) for kind in _ENDPOINT_KINDS}
+    if declaration.visibility != "public" or all(explicit.values()):
         return explicit
-    if declaration.visibility != "public":
-        return ()
-    return _contract_endpoint_names(declaration.contract).get(endpoint_kind, ())
+    contract = _contract_endpoint_names(declaration.contract)
+    return {kind: explicit[kind] or contract.get(kind, ()) for kind in _ENDPOINT_KINDS}
 
 
 def _contract_endpoint_names(contract: str) -> dict[str, tuple[str, ...]]:

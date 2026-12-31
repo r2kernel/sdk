@@ -6,9 +6,12 @@ tests/sdk_parity_cases_test.cpp; both SDKs must reach the same decisions.
 
 from __future__ import annotations
 
+import json
 import os
 import stat
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -92,6 +95,55 @@ def test_protocol_host_authority(case: dict[str, Any]) -> None:
         runtime._dispatch_control_request(request)
         assert observed == [(case["authority"], case["handler_sender"])]
     assert runtime.current_protocol_host_authority() is None
+
+
+PROVIDER_TOPICS = ("procedure.call", "procedure.call_typed/work", "procedure.call_typed/work timed",
+                   "operation.start", "operation.start_typed/work", "operation.start_typed/work timed")
+CALLER_CASES = [case for case in HOST_AUTHORITY_CASES if "error" not in case]
+
+
+@pytest.mark.parametrize("topic", PROVIDER_TOPICS)
+@pytest.mark.parametrize("case", CALLER_CASES, ids=_ids(CALLER_CASES))
+def test_procedure_and_operation_handlers_learn_the_caller(case: dict[str, Any], topic: str) -> None:
+    runtime = _runtime()
+    runtime._operation_lock = threading.RLock()
+    runtime._operation_quiescence = threading.Condition(runtime._operation_lock)
+    runtime._operation_records = {}
+    runtime._operation_server_enabled = True
+    runtime._publish_operation_state = runtime._publish_operation_result = lambda **_kwargs: None
+    accepted: list[str] = []
+    runtime._concurrent_operations = set()
+    runtime._submit_operation = accepted.append
+    contract = {"request_type": "Request", "response_type": "Response", "result_type": "Response",
+                "timing_support": "optional"}
+    runtime._procedure_contracts = runtime._operation_contracts = {"work": contract}
+    timing = {"request_id_u64": 7, "generated_at_sync_ns": 1, "sent_at_sync_ns": 1, "execute_at_sync_ns": 1,
+              "priority": 1, "late_policy": "drop"}
+    runtime._get_rust_message_codec = lambda: SimpleNamespace(
+        decode_message=lambda _reference, payload: {}, encode_message=lambda _reference, _value: b"",
+        decode_control_request_wire=lambda payload: (timing, payload))
+    observed: list[tuple[Any, ...]] = []
+
+    def handler(_params: dict[str, Any], context: Any) -> dict[str, Any]:
+        observed.append((context.source_subsystem_name, context.host_authority, runtime.current_protocol_host_authority(),
+                         runtime.current_control_source_authority()))
+        return {}
+
+    runtime._procedure_handlers["work"] = runtime._operation_handlers["work"] = handler
+    topic, _, timed = topic.partition(" ")
+    message = {"procedure": "work", "operation": "work", "request_id": "r", "params": {}}
+    request = {"topic": topic, "ts": 1, "payload": b"" if "typed" in topic else json.dumps(message).encode(),
+               "sender": case["sender"], "_manager_peer_verified": case["verified"]}
+    with patch("r2kernel.core._runtime_dispatch._is_control_wire", lambda _payload: bool(timed)):
+        reply = runtime._dispatch_control_request(request)
+    assert reply["status"] == 0, reply
+    # An Operation runs later and on another thread.
+    for operation_id in accepted:
+        worker = threading.Thread(target=runtime._run_operation, args=(operation_id,))
+        worker.start()
+        worker.join(5)
+    assert len(accepted) == topic.startswith("operation")
+    assert observed == [(case["handler_sender"], case["authority"], case["authority"], None)]
 
 
 @pytest.mark.parametrize("case", VALIDATION_CASES, ids=_ids(VALIDATION_CASES))

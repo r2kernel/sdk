@@ -143,6 +143,20 @@ class Subscriber(Subsystem):
 
 
 class CodecLifecycleTests(unittest.TestCase):
+    def test_a_signal_handler_can_publish_while_its_thread_counts_an_activity(self):
+        lifecycle = CodecLifecycle(object())
+
+        def interrupted():
+            with lifecycle._activity_lock:  # The signal comes here.
+                with lifecycle.activity():
+                    pass
+
+        thread = threading.Thread(target=interrupted, daemon=True)
+        thread.start()
+        thread.join(2)
+        self.assertFalse(thread.is_alive(), 'the handler waits for its own thread')
+        self.assertEqual(lifecycle._active_callbacks, 0)
+
     def test_ready_is_published_only_after_codec_commit_and_failure_never_ready(self):
         owner = Subscriber()
         observed = []
@@ -268,6 +282,7 @@ class CodecLifecycleTests(unittest.TestCase):
             'request_type': REFS[0], 'result_type': REFS[0], 'timing_support': 'none',
         }}
         queued = []
+        runtime._concurrent_operations = set()
         runtime._submit_operation = queued.append
         runtime._publish_operation_state = lambda **_kwargs: None
         runtime._publish_operation_result = lambda **_kwargs: None

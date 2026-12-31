@@ -570,6 +570,35 @@ void publisher_continues_its_generation_when_control_keeps_the_slots() {
     require(r2kernel_shm_read_snapshot(shm, 8, nullptr, &slot, nullptr, 0) == 0 && slot.generation == 0,
         "a changed allocation starts at generation 0");
 }
+
+// Regression: both threads wrote their Event with the same generation, so
+// subscribers never saw one of them. Two goals of an Operation can end so.
+void events_published_by_two_threads_at_the_same_time_all_arrive() {
+    constexpr std::uint64_t kRounds = 3000;
+    ControlledSubsystem fixture("two-threads", {}, 1);
+    auto& client = *fixture.client;
+    require(client.register_event_publish({"both", "bytes", 512}), "Event publication");
+    std::atomic<std::uint64_t> round {0}, sent {0};
+    const auto publish = [&] {
+        for (std::uint64_t now = 1; now <= kRounds; ++now) {
+            while (round.load() < now) std::this_thread::yield();
+            (void)client.publish_event("both", EventPayload(256, 1), 1);
+            ++sent;
+        }
+    };
+    std::thread first(publish), second(publish);
+    std::uint64_t lost = 0;
+    for (std::uint64_t now = 1; now <= kRounds; ++now) {
+        round = now;
+        while (sent.load() < 2 * now) std::this_thread::yield();
+        R2KernelShmSlotInfo slot {};
+        require(r2kernel_shm_read_snapshot(fixture.shm, 1, nullptr, &slot, nullptr, 0) == 0, "read the slot");
+        if (slot.generation != 2 * now - 1) ++lost;
+    }
+    first.join();
+    second.join();
+    require(lost == 0, std::to_string(lost) + " of " + std::to_string(kRounds) + " pairs lost an Event");
+}
 }  // namespace
 
 // Admission limits, legacy reasons and missing or non-boolean retry flags
@@ -674,6 +703,8 @@ int main() {
         {"keeper_backs_off_to_the_bound_and_logs_every_failure", keeper_backs_off_to_the_bound_and_logs_every_failure},
         {"publisher_continues_its_generation_when_control_keeps_the_slots",
             publisher_continues_its_generation_when_control_keeps_the_slots},
+        {"events_published_by_two_threads_at_the_same_time_all_arrive",
+            events_published_by_two_threads_at_the_same_time_all_arrive},
         {"subsystem_registers_again_after_control_restart", subsystem_registers_again_after_control_restart},
         {"lifecycle_status_does_not_wait_for_a_registration_in_progress",
             lifecycle_status_does_not_wait_for_a_registration_in_progress},

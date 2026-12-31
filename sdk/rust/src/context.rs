@@ -154,7 +154,8 @@ impl Codec {
 pub struct Event<M> {
     /// The name the subscriber registered.
     pub topic: String,
-    /// The subsystem that published it.
+    /// The subsystem that published it, also on another host: the name that
+    /// `binding_target` returns for it.
     pub publisher: String,
     /// The value.
     pub message: M,

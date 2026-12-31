@@ -409,9 +409,10 @@ Exception: when a published exchange on a prepared lane misses its deadline or
 Control closes or resets the connection (end of stream before a frame, or a
 send that fails with EPIPE or a receive that fails with ECONNRESET), the
 failing call (never a later ordinary call)
-waits for Control to close the failed connection and re-prepares the lane with
-its original capacities, completion mode and preparation timeout, bounded by
-that timeout; the failing call still throws. A deadline miss that expires before
+re-prepares the lane at once with its original capacities, completion mode and
+preparation timeout, bounded by that timeout. If Control refuses that while the
+failed connection is still open, as it did before 1.2.0, the call waits until
+Control has closed it and prepares once more. The failing call still throws. A deadline miss that expires before
 anything reaches Control fails only that exchange and keeps the lane. A failed
 re-preparation leaves the tombstone. Route, codec, binding, protocol and
 capacity failures, and a transaction failure that Control reports in its reply

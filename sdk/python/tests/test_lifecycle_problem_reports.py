@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import io
+import queue
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -515,6 +518,69 @@ class TerminationFlightTests(unittest.TestCase):
 
 
 class LoggerResourceLifetimeTests(unittest.TestCase):
+    def test_a_signal_handler_can_log_during_a_write_to_the_console(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            logger = Logger(name=f"logger-console-{id(self)}", log_file_folder=directory)
+            self.addCleanup(logger.close)
+            written: list[str] = []
+
+            class Output:
+                """Like the real one, it refuses a second call inside the first one."""
+                inside = False
+
+                def write(self, text: str) -> None:
+                    if self.inside:
+                        raise RuntimeError("reentrant call")
+                    self.inside = True
+                    if "first" in text:
+                        logger.info("handler")  # The signal comes here.
+                    written.append(text.split()[-1])
+                    self.inside = False
+
+                def flush(self) -> None:
+                    pass
+
+            output = Output()
+            with unittest.mock.patch("sys.stdout", output):
+                logger.info("first")
+                self.assertEqual(written, ["first", "handler"])
+                output.inside = True  # A `print` of the program is interrupted.
+                logger.info("kept")
+                output.inside = False
+                logger.info("last")
+            self.assertEqual(written, ["first", "handler", "kept", "last"])
+
+    def test_a_line_that_the_console_cannot_write_stops_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            name = f"logger-encoding-{id(self)}"
+            logger = Logger(name=name, log_file_folder=directory)
+            self.addCleanup(logger.close)
+            output = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+            with unittest.mock.patch("sys.stdout", output):
+                logger.info("before")
+                logger.info("caf\u00e9")
+                with unittest.mock.patch.object(output, "write", side_effect=OSError("full")):
+                    with self.assertRaises(OSError):
+                        logger.info("lost")
+                logger.info("after")
+            console = output.buffer.getvalue().decode()
+            self.assertEqual([line.split()[-1] for line in console.splitlines()], ["before", "caf\\xe9", "after"])
+
+    def test_a_signal_handler_can_log_while_its_thread_logs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            logger = Logger(name=f"logger-signal-{id(self)}", log_file_folder=directory, flag_use_console=False)
+            self.assertIsInstance(logger._queue, queue.SimpleQueue)  # Its `put` can be interrupted by another one.
+
+            def interrupted() -> None:
+                with logger._queue_handler._enqueue_lock:  # The signal comes here.
+                    logger.info("from the handler")
+
+            thread = threading.Thread(target=interrupted, daemon=True)
+            thread.start()
+            thread.join(2)
+            self.assertFalse(thread.is_alive(), "the handler waits for its own thread")
+            logger.close()  # Not a cleanup: it would wait for a thread that hangs.
+
     def test_close_drains_file_and_recreation_does_not_feed_stale_queues(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             name = f"logger-recreation-{id(self)}"
